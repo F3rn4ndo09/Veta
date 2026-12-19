@@ -9,22 +9,74 @@ import (
 	"github.com/f3rn4ndo09/veta/internal/platform/users/dbq"
 )
 
-// requireAdminForAdminTarget enforces: only an active administrator may act
-// on a user who holds admin_sistema.
-func requireAdminForAdminTarget(ctx context.Context, q *dbq.Queries, caller, target uuid.UUID) error {
-	holds, err := q.HoldsAdminRole(ctx, target)
+type scopeKey struct {
+	perm   string
+	sede   uuid.UUID
+	global bool
+}
+
+func mkScope(perm string, sede *uuid.UUID) scopeKey {
+	if sede == nil {
+		return scopeKey{perm: perm, global: true}
+	}
+	return scopeKey{perm: perm, sede: *sede}
+}
+
+// holder is a set of (permission, scope) pairs.
+type holder map[scopeKey]bool
+
+// covers: a global need requires a global grant; a need for sede X is met by
+// a global grant or one for X.
+func (h holder) covers(perm string, sede *uuid.UUID) bool {
+	if h[scopeKey{perm: perm, global: true}] {
+		return true
+	}
+	return sede != nil && h[mkScope(perm, sede)]
+}
+
+func callerHolder(ctx context.Context, q *dbq.Queries, caller uuid.UUID) (holder, error) {
+	rows, err := q.CallerPermissionScopes(ctx, caller)
 	if err != nil {
-		return fmt.Errorf("users: admin check: %w", err)
+		return nil, fmt.Errorf("users: caller permissions: %w", err)
 	}
-	if !holds {
-		return nil
+	h := holder{}
+	for _, r := range rows {
+		h[mkScope(r.Permission, r.SedeID)] = true
 	}
+	return h, nil
+}
+
+// requireAdminForAdminTarget enforces, for a non-admin caller acting on
+// target (rename, deactivate, reset 2FA, change roles): the target must not
+// hold admin_sistema and every (permission, scope) the target holds must be
+// covered by the caller's own grants. Administrators may act on anyone.
+func requireAdminForAdminTarget(ctx context.Context, q *dbq.Queries, caller, target uuid.UUID) error {
 	isAdmin, err := q.IsActiveAdmin(ctx, caller)
 	if err != nil {
 		return fmt.Errorf("users: caller check: %w", err)
 	}
-	if !isAdmin {
+	if isAdmin {
+		return nil
+	}
+	holds, err := q.HoldsAdminRole(ctx, target)
+	if err != nil {
+		return fmt.Errorf("users: admin check: %w", err)
+	}
+	if holds {
 		return ErrInsufficientPrivilege
+	}
+	have, err := callerHolder(ctx, q, caller)
+	if err != nil {
+		return err
+	}
+	rows, err := q.TargetPermissionScopes(ctx, target)
+	if err != nil {
+		return fmt.Errorf("users: target permissions: %w", err)
+	}
+	for _, r := range rows {
+		if !have.covers(r.Permission, r.SedeID) {
+			return ErrInsufficientPrivilege
+		}
 	}
 	return nil
 }
@@ -45,6 +97,9 @@ func authorizeRoleChange(ctx context.Context, q *dbq.Queries, caller, target uui
 	if caller == target {
 		return ErrInsufficientPrivilege
 	}
+	if err := requireAdminForAdminTarget(ctx, q, caller, target); err != nil {
+		return err
+	}
 	type key struct {
 		role uuid.UUID
 		sede uuid.UUID
@@ -56,8 +111,13 @@ func authorizeRoleChange(ctx context.Context, q *dbq.Queries, caller, target uui
 		}
 		return key{role: role, sede: *sede}
 	}
+	type change struct {
+		roleID  uuid.UUID
+		roleKey string
+		sede    *uuid.UUID
+	}
 	old, now := map[key]bool{}, map[key]bool{}
-	changed := map[uuid.UUID]string{}
+	var changed []change
 	for _, b := range before {
 		old[mk(b.RoleID, b.SedeID)] = true
 	}
@@ -66,35 +126,33 @@ func authorizeRoleChange(ctx context.Context, q *dbq.Queries, caller, target uui
 	}
 	for _, b := range before {
 		if !now[mk(b.RoleID, b.SedeID)] {
-			changed[b.RoleID] = b.RoleKey
+			changed = append(changed, change{b.RoleID, b.RoleKey, b.SedeID})
 		}
 	}
 	for _, a := range after {
 		if !old[mk(a.RoleID, a.SedeID)] {
-			changed[a.RoleID] = a.RoleKey
+			changed = append(changed, change{a.RoleID, a.RoleKey, a.SedeID})
 		}
 	}
 	if len(changed) == 0 {
 		return nil
 	}
-	own, err := q.UserEffectivePermissions(ctx, caller)
+	have, err := callerHolder(ctx, q, caller)
 	if err != nil {
-		return fmt.Errorf("users: caller permissions: %w", err)
+		return err
 	}
-	have := map[string]bool{}
-	for _, p := range own {
-		have[p] = true
-	}
-	for roleID, roleKey := range changed {
-		if roleKey == AdminRoleKey {
+	// Every added, removed or re-scoped assignment (old and new scope are
+	// separate changes) needs each of its role's permissions covered at that scope.
+	for _, c := range changed {
+		if c.roleKey == AdminRoleKey {
 			return ErrInsufficientPrivilege
 		}
-		perms, err := q.ListRolePermissionKeys(ctx, roleID)
+		perms, err := q.ListRolePermissionKeys(ctx, c.roleID)
 		if err != nil {
 			return fmt.Errorf("users: role permissions: %w", err)
 		}
 		for _, p := range perms {
-			if !have[p] {
+			if !have.covers(p, c.sede) {
 				return ErrInsufficientPrivilege
 			}
 		}

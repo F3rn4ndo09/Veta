@@ -209,6 +209,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		Password string `json:"password"`
 	}
 	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil || dec.More() {
 		httpx.WriteError(w, http.StatusBadRequest, "bad_request", msgBadReq)
 		return

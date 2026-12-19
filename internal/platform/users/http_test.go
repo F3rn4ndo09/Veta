@@ -220,7 +220,7 @@ func TestPatch_PerFieldPermissions(t *testing.T) {
 	s := newStack(t)
 	editor := s.user("compras")        // editar only
 	deactivator := s.user("disenador") // desactivar only
-	target := s.user("asesor_comercial")
+	target := s.user()                 // no roles: nothing the editors lack
 	ack := s.login(s.user("admin_sistema"))
 	s.grant(ack, "compras", `"sistema.usuarios.editar"`)
 	s.grant(ack, "disenador", `"sistema.usuarios.desactivar"`)
@@ -256,6 +256,84 @@ func TestPatch_PerFieldPermissions(t *testing.T) {
 	}
 	if s.auditCount("user.set_active") != 2 || s.auditCount("user.update") != 1 {
 		t.Fatal("changes not audited")
+	}
+}
+
+func TestEscalation_SedeScope(t *testing.T) {
+	s := newStack(t)
+	ack := s.login(s.user("admin_sistema"))
+	s.grant(ack, "compras", `"sistema.usuarios.editar","core.terceros.ver"`)
+	s.grant(ack, "disenador", `"core.terceros.ver"`)
+	baq, bog := uuid.New(), uuid.New()
+	op := s.user()
+	if err := s.us.SetRoles(context.Background(), op.ID, []users.AssignmentInput{{RoleKey: "compras", SedeID: &baq}}); err != nil {
+		t.Fatal(err)
+	}
+	ock := s.login(op)
+	path := func(u users.User) string { return "/api/v1/users/" + u.ID.String() + "/roles" }
+	role := func(sede string) string { return `{"roles":[{"role_key":"disenador","sede_id":` + sede + `}]}` }
+
+	a := s.user()
+	if rec := s.do("POST", path(a), role(`"`+baq.String()+`"`), ock); rec.Code != 200 {
+		t.Fatalf("subset role scoped to own sede: %d %s", rec.Code, rec.Body)
+	}
+	b := s.user()
+	for name, body := range map[string]string{"global": role("null"), "other sede": role(`"` + bog.String() + `"`)} {
+		rec := s.do("POST", path(b), body, ock)
+		if rec.Code != 403 || code(t, rec) != "insufficient_privilege" {
+			t.Fatalf("%s: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+	// Re-scoping from BAQ to global is refused (new scope), and so is
+	// removing a global assignment the caller does not cover.
+	if rec := s.do("POST", path(a), role("null"), ock); rec.Code != 403 {
+		t.Fatalf("re-scope to global: %d", rec.Code)
+	}
+	c := s.user("disenador")
+	if rec := s.do("POST", path(c), `{"roles":[]}`, ock); rec.Code != 403 {
+		t.Fatalf("remove global assignment: %d %s", rec.Code, rec.Body)
+	}
+	if rs, _ := s.us.Roles(context.Background(), c.ID); len(rs) != 1 {
+		t.Fatalf("global assignment removed: %+v", rs)
+	}
+}
+
+func TestEscalation_TargetMustBeCovered(t *testing.T) {
+	s := newStack(t)
+	ack := s.login(s.user("admin_sistema"))
+	s.grant(ack, "compras", `"sistema.usuarios.editar","sistema.usuarios.desactivar","core.terceros.ver"`)
+	s.grant(ack, "disenador", `"core.terceros.ver"`)
+	ock := s.login(s.user("compras"))
+	broad := s.user("asesor_comercial") // has permissions the operator lacks
+	small := s.user("disenador")
+	for _, tc := range []struct{ method, suffix, body string }{
+		{"PATCH", "", `{"full_name":"Hackeado"}`},
+		{"PATCH", "", `{"active":false}`},
+		{"POST", "/reset-mfa", ""},
+	} {
+		rec := s.do(tc.method, "/api/v1/users/"+broad.ID.String()+tc.suffix, tc.body, ock)
+		if rec.Code != 403 || code(t, rec) != "insufficient_privilege" {
+			t.Fatalf("%s %s on broader user: %d %s", tc.method, tc.suffix, rec.Code, rec.Body)
+		}
+	}
+	if got, _ := s.us.Get(context.Background(), broad.ID); !got.Active || got.FullName != broad.FullName {
+		t.Fatal("broader user was modified")
+	}
+	if rec := s.do("PATCH", "/api/v1/users/"+small.ID.String(), `{"full_name":"Renombrado"}`, ock); rec.Code != 200 {
+		t.Fatalf("rename covered user: %d %s", rec.Code, rec.Body)
+	}
+	if rec := s.do("POST", "/api/v1/users/"+small.ID.String()+"/reset-mfa", "", ock); rec.Code != 204 {
+		t.Fatalf("reset-mfa covered user: %d %s", rec.Code, rec.Body)
+	}
+	if rec := s.do("PATCH", "/api/v1/users/"+small.ID.String(), `{"active":false}`, ock); rec.Code != 200 {
+		t.Fatalf("deactivate covered user: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestAuthDecoders_RejectUnknownFields(t *testing.T) {
+	s := newStack(t)
+	if rec := s.do("POST", "/api/v1/auth/login", `{"email":"a@b.co","password":"x","extra":1}`, nil); rec.Code != 400 {
+		t.Fatalf("login unknown field: %d %s", rec.Code, rec.Body)
 	}
 }
 

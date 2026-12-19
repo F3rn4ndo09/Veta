@@ -11,6 +11,40 @@ import (
 	"github.com/google/uuid"
 )
 
+const callerPermissionScopes = `-- name: CallerPermissionScopes :many
+SELECT DISTINCT rp.permission, ur.sede_id
+FROM users u
+JOIN user_roles ur ON ur.user_id = u.id
+JOIN role_permissions rp ON rp.role_id = ur.role_id
+WHERE u.id = $1 AND u.active
+`
+
+type CallerPermissionScopesRow struct {
+	Permission string
+	SedeID     *uuid.UUID
+}
+
+// (permission, scope) pairs an ACTIVE user holds; sede_id NULL = global.
+func (q *Queries) CallerPermissionScopes(ctx context.Context, id uuid.UUID) ([]CallerPermissionScopesRow, error) {
+	rows, err := q.db.Query(ctx, callerPermissionScopes, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CallerPermissionScopesRow
+	for rows.Next() {
+		var i CallerPermissionScopesRow
+		if err := rows.Scan(&i.Permission, &i.SedeID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countActiveAdmins = `-- name: CountActiveAdmins :one
 SELECT count(*) FROM users u
 WHERE u.active
@@ -468,6 +502,39 @@ func (q *Queries) SetUserPassword(ctx context.Context, arg SetUserPasswordParams
 	return i, err
 }
 
+const targetPermissionScopes = `-- name: TargetPermissionScopes :many
+SELECT DISTINCT rp.permission, ur.sede_id
+FROM user_roles ur
+JOIN role_permissions rp ON rp.role_id = ur.role_id
+WHERE ur.user_id = $1
+`
+
+type TargetPermissionScopesRow struct {
+	Permission string
+	SedeID     *uuid.UUID
+}
+
+// Same pairs for a target, whether or not it is active.
+func (q *Queries) TargetPermissionScopes(ctx context.Context, userID uuid.UUID) ([]TargetPermissionScopesRow, error) {
+	rows, err := q.db.Query(ctx, targetPermissionScopes, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TargetPermissionScopesRow
+	for rows.Next() {
+		var i TargetPermissionScopesRow
+		if err := rows.Scan(&i.Permission, &i.SedeID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateUserProfile = `-- name: UpdateUserProfile :one
 UPDATE users SET email = $2, full_name = $3, updated_at = now() WHERE id = $1 RETURNING id, email, full_name, password_hash, active, totp_secret, totp_enabled, failed_logins, locked_until, created_at, updated_at, totp_last_step
 `
@@ -496,32 +563,4 @@ func (q *Queries) UpdateUserProfile(ctx context.Context, arg UpdateUserProfilePa
 		&i.TotpLastStep,
 	)
 	return i, err
-}
-
-const userEffectivePermissions = `-- name: UserEffectivePermissions :many
-SELECT DISTINCT rp.permission
-FROM users u
-JOIN user_roles ur ON ur.user_id = u.id
-JOIN role_permissions rp ON rp.role_id = ur.role_id
-WHERE u.id = $1 AND u.active
-`
-
-func (q *Queries) UserEffectivePermissions(ctx context.Context, id uuid.UUID) ([]string, error) {
-	rows, err := q.db.Query(ctx, userEffectivePermissions, id)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var permission string
-		if err := rows.Scan(&permission); err != nil {
-			return nil, err
-		}
-		items = append(items, permission)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }

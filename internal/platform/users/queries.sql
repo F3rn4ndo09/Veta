@@ -93,12 +93,20 @@ SELECT EXISTS (
     WHERE ur.user_id = $1 AND r.key = 'admin_sistema'
 ) AS holds;
 
--- name: UserEffectivePermissions :many
-SELECT DISTINCT rp.permission
+-- name: CallerPermissionScopes :many
+-- (permission, scope) pairs an ACTIVE user holds; sede_id NULL = global.
+SELECT DISTINCT rp.permission, ur.sede_id
 FROM users u
 JOIN user_roles ur ON ur.user_id = u.id
 JOIN role_permissions rp ON rp.role_id = ur.role_id
 WHERE u.id = $1 AND u.active;
+
+-- name: TargetPermissionScopes :many
+-- Same pairs for a target, whether or not it is active.
+SELECT DISTINCT rp.permission, ur.sede_id
+FROM user_roles ur
+JOIN role_permissions rp ON rp.role_id = ur.role_id
+WHERE ur.user_id = $1;
 
 -- name: ListRolePermissionKeys :many
 SELECT permission FROM role_permissions WHERE role_id = $1;

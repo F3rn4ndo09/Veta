@@ -89,6 +89,7 @@ func readCode(w http.ResponseWriter, r *http.Request) (string, bool) {
 		Code string `json:"code"`
 	}
 	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil || dec.More() || in.Code == "" {
 		return "", false
 	}

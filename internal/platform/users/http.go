@@ -185,7 +185,11 @@ func (h *Handler) patch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	caller, _ := h.d.Caller(r)
+	caller, ok := h.d.Caller(r)
+	if !ok {
+		httpx.WriteError(w, http.StatusUnauthorized, "unauthenticated", "No autenticado")
+		return
+	}
 	_, changed, err := h.d.Service.Patch(r.Context(), &caller, id, PatchInput{Email: in.Email, FullName: in.FullName, Active: in.Active})
 	if h.fail(w, r, err) {
 		return
@@ -227,7 +231,11 @@ func (h *Handler) setRoles(w http.ResponseWriter, r *http.Request) {
 		}
 		inputs[i] = AssignmentInput{RoleKey: a.RoleKey, RoleID: a.RoleID, SedeID: a.SedeID}
 	}
-	caller, _ := h.d.Caller(r)
+	caller, ok := h.d.Caller(r)
+	if !ok {
+		httpx.WriteError(w, http.StatusUnauthorized, "unauthenticated", "No autenticado")
+		return
+	}
 	if h.fail(w, r, h.d.Service.SetRolesBy(r.Context(), caller, id, inputs)) {
 		return
 	}
@@ -249,7 +257,11 @@ func (h *Handler) resetMFA(w http.ResponseWriter, r *http.Request) {
 	if _, err := h.d.Service.Get(r.Context(), id); h.fail(w, r, err) {
 		return
 	}
-	caller, _ := h.d.Caller(r)
+	caller, ok := h.d.Caller(r)
+	if !ok {
+		httpx.WriteError(w, http.StatusUnauthorized, "unauthenticated", "No autenticado")
+		return
+	}
 	if h.fail(w, r, h.d.Service.AuthorizeTarget(r.Context(), caller, id)) {
 		return
 	}
