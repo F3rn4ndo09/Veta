@@ -28,8 +28,8 @@ func TestMigrate_UpDownUp(t *testing.T) {
 	if !hasExtension(t, pool, "citext") {
 		t.Fatal("citext missing after initial up")
 	}
-	if err := db.Migrate(ctx, pool, "down"); err != nil {
-		t.Fatalf("down: %v", err)
+	if err := db.Migrate(ctx, pool, "reset"); err != nil {
+		t.Fatalf("reset: %v", err)
 	}
 	if hasExtension(t, pool, "citext") {
 		t.Fatal("citext still present after down")

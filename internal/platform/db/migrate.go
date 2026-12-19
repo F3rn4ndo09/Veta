@@ -15,12 +15,17 @@ import (
 var migrationsFS embed.FS
 
 // Migrate runs the embedded goose migrations. direction is "up", "down"
-// (all the way to version 0) or "status" (prints the state to stdout).
+// (rolls back exactly one migration), "reset" (rolls back to version 0; not
+// exposed by the CLI) or "status" (prints the state to stdout).
 func Migrate(ctx context.Context, pool *pgxpool.Pool, direction string) error {
 	sub, err := fs.Sub(migrationsFS, "migrations")
 	if err != nil {
 		return err
 	}
+	return migrate(ctx, pool, sub, direction)
+}
+
+func migrate(ctx context.Context, pool *pgxpool.Pool, sub fs.FS, direction string) error {
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	defer sqlDB.Close()
 
@@ -32,6 +37,8 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, direction string) error {
 	case "up":
 		_, err = provider.Up(ctx)
 	case "down":
+		_, err = provider.Down(ctx)
+	case "reset":
 		_, err = provider.DownTo(ctx, 0)
 	case "status":
 		var st []*goose.MigrationStatus
@@ -41,7 +48,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, direction string) error {
 			}
 		}
 	default:
-		return fmt.Errorf("unknown migration direction %q (want up|down|status)", direction)
+		return fmt.Errorf("unknown migration direction %q (want up|down|reset|status)", direction)
 	}
 	if err != nil {
 		return fmt.Errorf("migrate %s: %w", direction, err)
