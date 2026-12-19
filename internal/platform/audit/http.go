@@ -2,6 +2,7 @@ package audit
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
@@ -52,6 +53,7 @@ func Handler(pool *pgxpool.Pool) http.Handler {
 
 		items, total, err := List(r.Context(), pool, f)
 		if err != nil {
+			slog.ErrorContext(r.Context(), "audit list failed", "request_id", httpx.RequestIDFrom(r.Context()), "err", err)
 			httpx.WriteError(w, http.StatusInternalServerError, "internal", "error interno")
 			return
 		}

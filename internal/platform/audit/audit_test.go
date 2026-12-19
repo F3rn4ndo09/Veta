@@ -1,9 +1,11 @@
 package audit_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,6 +18,7 @@ import (
 	"github.com/f3rn4ndo09/veta/internal/platform/audit"
 	"github.com/f3rn4ndo09/veta/internal/platform/db"
 	"github.com/f3rn4ndo09/veta/internal/platform/db/testdb"
+	"github.com/f3rn4ndo09/veta/internal/platform/httpx"
 )
 
 func TestRecord_StoresActorAndDiff(t *testing.T) {
@@ -208,5 +211,31 @@ func TestListAndHandler_Filters(t *testing.T) {
 		if rec := get(q); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: status %d", q, rec.Code)
 		}
+	}
+}
+
+func TestHandler_LogsListFailure(t *testing.T) {
+	pool := testdb.New(t)
+	pool.Close()
+
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/api/v1/audit", nil)
+	req.Header.Set("X-Request-ID", "req-xyz")
+	httpx.RequestID(audit.Handler(pool)).ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, `"internal"`) || strings.Contains(body, "closed") {
+		t.Errorf("body should be generic: %s", body)
+	}
+	logged := buf.String()
+	if !strings.Contains(logged, "audit list failed") || !strings.Contains(logged, "request_id=req-xyz") {
+		t.Errorf("log = %q", logged)
 	}
 }
