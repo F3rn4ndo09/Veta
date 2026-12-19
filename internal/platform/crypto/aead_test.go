@@ -41,3 +41,16 @@ func TestNewAEAD_RejectsBadKeyLength(t *testing.T) {
 		t.Error("16-byte key accepted")
 	}
 }
+
+func TestAEAD_OpenBoundary(t *testing.T) {
+	a, _ := crypto.NewAEAD(bytes.Repeat([]byte{7}, 32))
+	empty := a.Seal(nil)
+	if got, err := a.Open(empty); err != nil || len(got) != 0 {
+		t.Fatalf("empty plaintext round trip = %q, %v", got, err)
+	}
+	for _, n := range []int{0, 12, len(empty) - 1} {
+		if _, err := a.Open(make([]byte, n)); err == nil {
+			t.Errorf("length %d accepted", n)
+		}
+	}
+}

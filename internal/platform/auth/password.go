@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -44,22 +45,23 @@ func VerifyPassword(pw, encoded string) (ok bool, needsRehash bool, err error) {
 	if len(parts) != 6 || parts[0] != "" || parts[1] != "argon2id" {
 		return false, false, errors.New("auth: unsupported hash format")
 	}
-	var version int
-	if _, err := fmt.Sscanf(parts[2], "v=%d", &version); err != nil || version != argon2.Version {
+	if parts[2] != "v=19" {
 		return false, false, errors.New("auth: unsupported argon2 version")
 	}
-	var m, t uint32
-	var p uint8
-	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &m, &t, &p); err != nil || m == 0 || t == 0 || p == 0 {
-		return false, false, errors.New("auth: bad argon2 parameters")
+	m, t, p, perr := parseParams(parts[3])
+	if perr != nil {
+		return false, false, perr
 	}
 	salt, err := b64.DecodeString(parts[4])
 	if err != nil {
 		return false, false, fmt.Errorf("auth: bad salt: %w", err)
 	}
 	want, err := b64.DecodeString(parts[5])
-	if err != nil || len(want) == 0 {
+	if err != nil {
 		return false, false, errors.New("auth: bad hash")
+	}
+	if len(salt) < 8 || len(salt) > 64 || len(want) < 16 || len(want) > 64 {
+		return false, false, errors.New("auth: unsupported parameters")
 	}
 	got := argon2.IDKey([]byte(pw), salt, t, m, p, uint32(len(want)))
 	if subtle.ConstantTimeCompare(got, want) != 1 {
@@ -89,4 +91,31 @@ func ValidatePasswordPolicy(pw, email string) error {
 		}
 	}
 	return nil
+}
+
+// parseParams strictly parses "m=<n>,t=<n>,p=<n>" and enforces sane bounds so
+// a hostile stored hash cannot force huge CPU or memory use.
+func parseParams(s string) (m, t uint32, p uint8, err error) {
+	bad := errors.New("auth: unsupported parameters")
+	fields := strings.Split(s, ",")
+	if len(fields) != 3 {
+		return 0, 0, 0, bad
+	}
+	var vals [3]uint64
+	for i, key := range []string{"m=", "t=", "p="} {
+		v, ok := strings.CutPrefix(fields[i], key)
+		if !ok {
+			return 0, 0, 0, bad
+		}
+		n, perr := strconv.ParseUint(v, 10, 32)
+		if perr != nil {
+			return 0, 0, 0, bad
+		}
+		vals[i] = n
+	}
+	if vals[2] < 1 || vals[2] > 16 || vals[1] < 1 || vals[1] > 10 ||
+		vals[0] < 8*vals[2] || vals[0] > 1<<20 {
+		return 0, 0, 0, bad
+	}
+	return uint32(vals[0]), uint32(vals[1]), uint8(vals[2]), nil
 }

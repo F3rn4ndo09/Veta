@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/argon2"
 
@@ -43,9 +44,34 @@ func TestHashPassword_VerifyAndRehash(t *testing.T) {
 }
 
 func TestVerifyPassword_MalformedHash(t *testing.T) {
-	for _, h := range []string{"", "plain", "$bcrypt$x$y$z$w", "$argon2id$v=19$m=1,t=1,p=1$!!$!!"} {
-		if ok, _, err := auth.VerifyPassword("x", h); ok || err == nil {
-			t.Errorf("%q: ok=%v err=%v", h, ok, err)
+	salt := "MDEyMzQ1Njc4OWFiY2RlZg" // 16 bytes
+	key := base64.RawStdEncoding.EncodeToString(make([]byte, 32))
+	mk := func(v, params, s, k string) string { return "$argon2id$" + v + "$" + params + "$" + s + "$" + k }
+	cases := map[string]string{
+		"empty":            "",
+		"plain":            "plain",
+		"other algo":       "$bcrypt$x$y$z$w",
+		"bad b64":          "$argon2id$v=19$m=1,t=1,p=1$!!$!!",
+		"huge m":           mk("v=19", "m=4294967295,t=3,p=2", salt, key),
+		"huge t":           mk("v=19", "m=65536,t=4000000,p=2", salt, key),
+		"huge p":           mk("v=19", "m=65536,t=3,p=255", salt, key),
+		"zero p":           mk("v=19", "m=65536,t=3,p=0", salt, key),
+		"m below 8p":       mk("v=19", "m=8,t=3,p=2", salt, key),
+		"trailing params":  mk("v=19", "m=65536,t=3,p=2xyz", salt, key),
+		"trailing version": mk("v=19abc", "m=65536,t=3,p=2", salt, key),
+		"old version":      mk("v=16", "m=65536,t=3,p=2", salt, key),
+		"empty salt":       mk("v=19", "m=65536,t=3,p=2", "", key),
+		"oversized key":    mk("v=19", "m=65536,t=3,p=2", salt, base64.RawStdEncoding.EncodeToString(make([]byte, 65))),
+		"tiny key":         mk("v=19", "m=65536,t=3,p=2", salt, base64.RawStdEncoding.EncodeToString(make([]byte, 8))),
+	}
+	for name, h := range cases {
+		start := time.Now()
+		ok, _, err := auth.VerifyPassword("x", h)
+		if ok || err == nil {
+			t.Errorf("%s: ok=%v err=%v", name, ok, err)
+		}
+		if d := time.Since(start); d > time.Second {
+			t.Errorf("%s: took %v", name, d)
 		}
 	}
 }
