@@ -24,3 +24,17 @@ type AuditLog struct {
 	Before    []byte
 	After     []byte
 }
+
+type User struct {
+	ID           uuid.UUID
+	Email        string
+	FullName     string
+	PasswordHash string
+	Active       bool
+	TotpSecret   []byte
+	TotpEnabled  bool
+	FailedLogins int32
+	LockedUntil  pgtype.Timestamptz
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}
