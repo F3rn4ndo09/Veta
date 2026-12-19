@@ -33,6 +33,19 @@ type MfaRecoveryCode struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+type Role struct {
+	ID          uuid.UUID
+	Key         string
+	Name        string
+	RequiresMfa bool
+	System      bool
+}
+
+type RolePermission struct {
+	RoleID     uuid.UUID
+	Permission string
+}
+
 type Session struct {
 	ID         uuid.UUID
 	TokenHash  []byte
@@ -58,4 +71,11 @@ type User struct {
 	CreatedAt    pgtype.Timestamptz
 	UpdatedAt    pgtype.Timestamptz
 	TotpLastStep pgtype.Int8
+}
+
+type UserRole struct {
+	ID     uuid.UUID
+	UserID uuid.UUID
+	RoleID uuid.UUID
+	SedeID *uuid.UUID
 }

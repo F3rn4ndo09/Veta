@@ -144,6 +144,23 @@ func originOf(raw string) string {
 type HandlerConfig struct {
 	BaseURL        string
 	TrustedProxies []*net.IPNet
+	// Access, when set, adds permissions and sede scope to /auth/me.
+	Access AccessProvider
+}
+
+// Access is what the SPA needs to filter its menu: the user's permission
+// keys, the sedes of sede-scoped role assignments and whether any assignment
+// covers all sedes.
+type Access struct {
+	Permissions []string
+	Sedes       []uuid.UUID
+	AllSedes    bool
+}
+
+// AccessProvider computes a user's Access from the database on every call
+// (implemented by rbac.Authorizer; an interface here to avoid an import cycle).
+type AccessProvider interface {
+	Access(ctx context.Context, userID uuid.UUID) (Access, error)
 }
 
 // Handler serves the /api/v1/auth routes.
@@ -233,7 +250,26 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 		unauthorized(w)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"user": toDTO(u)})
+	body := map[string]any{"user": toDTO(u)}
+	if h.cfg.Access != nil {
+		acc, err := h.cfg.Access.Access(r.Context(), u.ID)
+		if err != nil {
+			internalError(w, r, err)
+			return
+		}
+		sedes := make([]string, len(acc.Sedes))
+		for i, s := range acc.Sedes {
+			sedes[i] = s.String()
+		}
+		perms := acc.Permissions
+		if perms == nil {
+			perms = []string{}
+		}
+		body["permissions"] = perms
+		body["sedes"] = sedes
+		body["all_sedes"] = acc.AllSedes
+	}
+	writeJSON(w, http.StatusOK, body)
 }
 
 func clearCookie(w http.ResponseWriter) {

@@ -34,3 +34,55 @@ UPDATE users
 SET password_hash = $2, failed_logins = 0, locked_until = NULL, updated_at = now()
 WHERE id = $1
 RETURNING *;
+
+-- name: UpdateUserProfile :one
+UPDATE users SET email = $2, full_name = $3, updated_at = now() WHERE id = $1 RETURNING *;
+
+-- name: LockAdminCandidates :many
+-- Locks the target and every user holding admin_sistema, in id order so that
+-- concurrent guarded changes cannot deadlock. The count is taken afterwards,
+-- in a new statement, so it sees what the lock holders committed.
+SELECT u.id FROM users u
+WHERE u.id = $1
+   OR EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+              WHERE ur.user_id = u.id AND r.key = 'admin_sistema')
+ORDER BY u.id
+FOR UPDATE OF u;
+
+-- name: CountActiveAdmins :one
+SELECT count(*) FROM users u
+WHERE u.active
+  AND EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+              WHERE ur.user_id = u.id AND r.key = 'admin_sistema');
+
+-- name: IsActiveAdmin :one
+SELECT EXISTS (
+    SELECT 1 FROM users u
+    WHERE u.id = $1 AND u.active
+      AND EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+                  WHERE ur.user_id = u.id AND r.key = 'admin_sistema')
+) AS is_admin;
+
+-- name: GetRoleByKey :one
+SELECT id, key, name FROM roles WHERE key = $1;
+
+-- name: GetRoleByID :one
+SELECT id, key, name FROM roles WHERE id = $1;
+
+-- name: ListUserAssignments :many
+SELECT ur.role_id, r.key AS role_key, ur.sede_id
+FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+WHERE ur.user_id = $1
+ORDER BY r.key, ur.sede_id NULLS FIRST;
+
+-- name: ListAssignmentsForUsers :many
+SELECT ur.user_id, ur.role_id, r.key AS role_key, ur.sede_id
+FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+WHERE ur.user_id = ANY(sqlc.arg('ids')::uuid[])
+ORDER BY ur.user_id, r.key, ur.sede_id NULLS FIRST;
+
+-- name: DeleteUserRoles :exec
+DELETE FROM user_roles WHERE user_id = $1;
+
+-- name: InsertUserRole :exec
+INSERT INTO user_roles (user_id, role_id, sede_id) VALUES ($1, $2, $3);

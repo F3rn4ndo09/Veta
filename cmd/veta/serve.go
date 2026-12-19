@@ -14,11 +14,13 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/f3rn4ndo09/veta/internal/platform/audit"
 	"github.com/f3rn4ndo09/veta/internal/platform/auth"
 	"github.com/f3rn4ndo09/veta/internal/platform/config"
 	"github.com/f3rn4ndo09/veta/internal/platform/crypto"
 	"github.com/f3rn4ndo09/veta/internal/platform/db"
 	"github.com/f3rn4ndo09/veta/internal/platform/httpx"
+	"github.com/f3rn4ndo09/veta/internal/platform/rbac"
 	"github.com/f3rn4ndo09/veta/internal/platform/users"
 )
 
@@ -31,13 +33,34 @@ func buildMux(cfg config.Config, pool *pgxpool.Pool) http.Handler {
 	us := users.NewService(pool)
 	sessions := auth.NewSessions(pool, cfg.SessionIdleTimeout, cfg.SessionAbsoluteTimeout, nil)
 	authn := auth.NewAuthenticator(pool, us, sessions, nil)
-	ah := auth.NewHandler(authn, sessions, us, auth.HandlerConfig{BaseURL: cfg.BaseURL, TrustedProxies: cfg.TrustedProxies})
+	authz := rbac.NewAuthorizer(pool)
+	ah := auth.NewHandler(authn, sessions, us, auth.HandlerConfig{BaseURL: cfg.BaseURL, TrustedProxies: cfg.TrustedProxies, Access: authz})
 	ah.Register(mux)
+	// Chain of every protected non-auth route: authentication, then the MFA
+	// enrolment gate (any role of the user requiring 2FA), then the permission.
+	// Future modules protect their routes through the same guard.
+	guard := authz.Guard(ah.Middleware(), auth.MFAEnrollmentGate(authz.RequiresMFA))
+
+	var mfa users.MFADisabler
 	// config.Load guarantees a 32-byte key; without one (bare test configs) the
 	// MFA routes are simply not mounted.
 	if aead, err := crypto.NewAEAD(cfg.EncryptionKey); err == nil {
-		auth.NewMFAHandler(auth.NewMFA(pool, us, sessions, aead, nil), ah.Middleware()).Register(mux)
+		m := auth.NewMFA(pool, us, sessions, aead, nil)
+		auth.NewMFAHandler(m, ah.Middleware()).Register(mux)
+		mfa = m
 	}
+	users.NewHandler(users.HandlerDeps{
+		Service: us, Sessions: sessions, MFA: mfa,
+		Can: func(r *http.Request, perm string) (bool, error) {
+			u, ok := auth.CurrentUser(r.Context())
+			if !ok {
+				return false, nil
+			}
+			return authz.Can(r.Context(), u.ID, rbac.Permission(perm), nil)
+		},
+	}).Register(mux, guard)
+	rbac.NewHandler(rbac.NewService(pool)).Register(mux, guard)
+	mux.Handle("GET /api/v1/audit", guard(string(rbac.AuditoriaVer))(audit.Handler(pool)))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"status":"ok"}`))

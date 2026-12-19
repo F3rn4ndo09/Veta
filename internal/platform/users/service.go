@@ -24,6 +24,14 @@ import (
 var (
 	ErrNotFound   = errors.New("users: not found")
 	ErrEmailTaken = errors.New("users: email already registered")
+	// ErrLastAdmin is returned when a change would leave no active user
+	// holding the admin_sistema role.
+	ErrLastAdmin = errors.New("users: last active administrator")
+	// ErrUnknownRole is returned for a role reference that does not exist.
+	ErrUnknownRole = errors.New("users: unknown role")
+	// ErrInvalidInput marks validation failures whose message is safe to show
+	// to the user (Spanish).
+	ErrInvalidInput = errors.New("users: invalid input")
 )
 
 // User is a stored account. Secret fields never reach JSON or the audit log.
@@ -46,7 +54,18 @@ type CreateInput struct {
 	Email    string
 	FullName string
 	Password string
+	// RoleKeys are global role assignments made in the same transaction
+	// (used by the bootstrap CLI). Unknown keys fail with ErrUnknownRole.
+	RoleKeys []string
 }
+
+// invalidError is a user-facing validation failure; errors.Is(err, ErrInvalidInput).
+type invalidError struct{ msg string }
+
+func (e invalidError) Error() string        { return e.msg }
+func (e invalidError) Is(target error) bool { return target == ErrInvalidInput }
+
+func invalid(msg string) error { return invalidError{msg} }
 
 // NormalizeEmail trims spaces and lowercases s.
 func NormalizeEmail(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
@@ -77,14 +96,14 @@ func fromRow(r dbq.User) User {
 func (s *Service) Create(ctx context.Context, in CreateInput) (User, error) {
 	email := NormalizeEmail(in.Email)
 	if a, err := mail.ParseAddress(email); err != nil || a.Address != email {
-		return User{}, errors.New("correo inválido")
+		return User{}, invalid("correo inválido")
 	}
 	name := strings.TrimSpace(in.FullName)
 	if name == "" {
-		return User{}, errors.New("el nombre es obligatorio")
+		return User{}, invalid("el nombre es obligatorio")
 	}
 	if err := password.ValidatePasswordPolicy(in.Password, email); err != nil {
-		return User{}, err
+		return User{}, invalid(err.Error())
 	}
 	hash, err := password.HashPassword(in.Password)
 	if err != nil {
@@ -101,7 +120,18 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (User, error) {
 			return fmt.Errorf("users: create: %w", err)
 		}
 		out = fromRow(row)
-		return audit.Record(ctx, tx, audit.Entry{Action: "user.create", Entity: "user", EntityID: out.ID.String(), After: out})
+		if err := audit.Record(ctx, tx, audit.Entry{Action: "user.create", Entity: "user", EntityID: out.ID.String(), After: out}); err != nil {
+			return err
+		}
+		if len(in.RoleKeys) == 0 {
+			return nil
+		}
+		assignments := make([]AssignmentInput, len(in.RoleKeys))
+		for i, k := range in.RoleKeys {
+			assignments[i] = AssignmentInput{RoleKey: k}
+		}
+		_, err = replaceRoles(ctx, tx, out.ID, assignments)
+		return err
 	})
 	if err != nil {
 		return User{}, err
@@ -156,11 +186,73 @@ func (s *Service) List(ctx context.Context, q string, limit, offset int) ([]User
 	return out, int(total), nil
 }
 
-// SetActive activates or deactivates a user.
+// SetActive activates or deactivates a user. Deactivating the last active
+// administrator fails with ErrLastAdmin.
 func (s *Service) SetActive(ctx context.Context, id uuid.UUID, active bool) error {
-	return s.update(ctx, id, "user.set_active", func(q *dbq.Queries) (dbq.User, error) {
-		return q.SetUserActive(ctx, dbq.SetUserActiveParams{ID: id, Active: active})
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		q := dbq.New(tx)
+		if !active {
+			// Lock the admin set first (statement 1), count afterwards (statement 2).
+			if _, err := q.LockAdminCandidates(ctx, id); err != nil {
+				return fmt.Errorf("users: lock admins: %w", err)
+			}
+		}
+		before, err := q.GetUserForUpdate(ctx, id)
+		if err != nil {
+			_, err = one(before, err)
+			return err
+		}
+		wasAdmin := false
+		if !active {
+			if wasAdmin, err = q.IsActiveAdmin(ctx, id); err != nil {
+				return fmt.Errorf("users: admin check: %w", err)
+			}
+		}
+		after, err := q.SetUserActive(ctx, dbq.SetUserActiveParams{ID: id, Active: active})
+		if err != nil {
+			return fmt.Errorf("users: user.set_active: %w", err)
+		}
+		if err := guardLastAdmin(ctx, q, wasAdmin); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Entry{
+			Action: "user.set_active", Entity: "user", EntityID: id.String(), Before: fromRow(before), After: fromRow(after),
+		})
 	})
+}
+
+// UpdateProfile changes the email and full name of a user.
+func (s *Service) UpdateProfile(ctx context.Context, id uuid.UUID, email, fullName string) (User, error) {
+	email = NormalizeEmail(email)
+	if a, err := mail.ParseAddress(email); err != nil || a.Address != email {
+		return User{}, invalid("correo inválido")
+	}
+	fullName = strings.TrimSpace(fullName)
+	if fullName == "" {
+		return User{}, invalid("el nombre es obligatorio")
+	}
+	var out User
+	err := db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		q := dbq.New(tx)
+		before, err := q.GetUserForUpdate(ctx, id)
+		if err != nil {
+			_, err = one(before, err)
+			return err
+		}
+		after, err := q.UpdateUserProfile(ctx, dbq.UpdateUserProfileParams{ID: id, Email: email, FullName: fullName})
+		if err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "users_email_key" {
+				return ErrEmailTaken
+			}
+			return fmt.Errorf("users: update profile: %w", err)
+		}
+		out = fromRow(after)
+		return audit.Record(ctx, tx, audit.Entry{
+			Action: "user.update", Entity: "user", EntityID: id.String(), Before: fromRow(before), After: out,
+		})
+	})
+	return out, err
 }
 
 // SetPassword validates and replaces the user's password, clearing any lockout.

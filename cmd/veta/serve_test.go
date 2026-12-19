@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/f3rn4ndo09/veta/internal/platform/config"
@@ -50,5 +51,20 @@ func TestBuildMux_MFARoutesMounted(t *testing.T) {
 	h.ServeHTTP(rec, r)
 	if rec.Code != 401 { // mounted and protected (404/405 would mean unmounted)
 		t.Fatalf("mfa enroll without session: %d", rec.Code)
+	}
+}
+
+func TestBuildMux_AdminRoutesProtected(t *testing.T) {
+	pool := testdb.New(t)
+	h := buildMux(config.Config{BaseURL: "https://veta.test", EncryptionKey: []byte("0123456789abcdef0123456789abcdef")}, pool)
+	for _, route := range []string{"GET /api/v1/users", "GET /api/v1/roles", "GET /api/v1/audit", "POST /api/v1/users/x/reset-mfa"} {
+		method, path, _ := strings.Cut(route, " ")
+		r := httptest.NewRequest(method, path, nil)
+		r.Header.Set("Origin", "https://veta.test")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if rec.Code != 401 { // mounted (not 404/405) and behind authentication
+			t.Errorf("%s: got %d, want 401", route, rec.Code)
+		}
 	}
 }
