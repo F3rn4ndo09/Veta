@@ -106,3 +106,45 @@ func TestTestDBIsolatedAndDropped(t *testing.T) {
 		t.Fatalf("databases not distinct: %q %q", na, nb)
 	}
 }
+
+// Concurrent "migrate up" runs (two hosts, or migrate racing a restart) must
+// serialize on goose's advisory lock: every run succeeds, none re-applies.
+func TestMigrate_ConcurrentUpIsSerialized(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	if err := db.Migrate(ctx, pool, "reset"); err != nil {
+		t.Fatalf("reset: %v", err)
+	}
+	const n = 4
+	errs := make(chan error, n)
+	start := make(chan struct{})
+	for range n {
+		// One pool per runner, like separate processes.
+		p, err := pgxpool.NewWithConfig(ctx, pool.Config())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer p.Close()
+		go func() {
+			<-start
+			errs <- db.Migrate(ctx, p, "up")
+		}()
+	}
+	close(start)
+	for range n {
+		if err := <-errs; err != nil {
+			t.Errorf("concurrent up: %v", err)
+		}
+	}
+	var applied int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM goose_db_version WHERE version_id > 0 AND is_applied").Scan(&applied); err != nil {
+		t.Fatal(err)
+	}
+	var files int
+	if err := pool.QueryRow(ctx, "SELECT count(DISTINCT version_id) FROM goose_db_version WHERE version_id > 0").Scan(&files); err != nil {
+		t.Fatal(err)
+	}
+	if applied != files {
+		t.Fatalf("goose_db_version has %d applied rows for %d versions: a migration ran twice", applied, files)
+	}
+}

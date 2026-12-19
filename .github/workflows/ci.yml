@@ -52,3 +52,19 @@ jobs:
           go-version-file: go.mod
       - run: go test ./internal/web/... && go build -o /dev/null ./cmd/veta
         working-directory: .
+
+  # End-to-end deployment: compose stack (PostgreSQL 18 + pgBackRest, Veta,
+  # Caddy), admin via CLI, healthz through Caddy, backup.sh full,
+  # point-in-time and latest restore-test.sh (must print RESTORE OK).
+  deploy-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: shellcheck deploy/scripts/*.sh deploy/postgres/*.sh
+      - name: make smoke
+        # Explicit bash: runs with -eo pipefail, so a failing smoke fails the step.
+        shell: bash
+        run: make smoke 2>&1 | tee smoke.log
+      - name: RESTORE OK printed
+        run: tail -n 1 smoke.log | grep -qx 'RESTORE OK'

@@ -1,0 +1,21 @@
+# pgBackRest backup of Veta: full on Sundays, differential the other days,
+# then pgbackrest verify (deploy/scripts/backup.sh). Triggered by
+# veta-backup.timer at 02:00, before the 03:00 vzdump of the VM to PBS.
+#
+# Install (repository cloned in /opt/veta):
+#   sudo cp /opt/veta/deploy/systemd/veta-backup.* /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now veta-backup.timer
+[Unit]
+Description=Veta pgBackRest backup (full on Sunday, diff otherwise) and verify
+Wants=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+# root: talks to the Docker daemon (membership in the docker group is
+# root-equivalent anyway).
+ExecStart=/bin/sh -c 'if [ "$(date +%%u)" = 7 ]; then exec /opt/veta/deploy/scripts/backup.sh full; else exec /opt/veta/deploy/scripts/backup.sh diff; fi'
+TimeoutStartSec=4h
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7

@@ -7,3 +7,4 @@ internal/web/dist/*
 !internal/web/dist/.gitkeep
 *.test
 *.out
+/deploy/.previous-version

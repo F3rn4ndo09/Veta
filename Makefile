@@ -1,4 +1,4 @@
-.PHONY: test lint sqlc web web-test build run migrate
+.PHONY: test lint sqlc web web-test build run migrate smoke shellcheck
 
 test:
 	go test ./...
@@ -28,3 +28,13 @@ run: web
 
 migrate:
 	go run ./cmd/veta migrate up
+
+# End-to-end deployment test: compose up, admin via CLI, healthz through
+# Caddy, backup.sh full, restore-test.sh (prints RESTORE OK). Needs Docker.
+# Behind a TLS-intercepting proxy: make smoke SMOKE_BUILD_CA=/path/to/ca.pem
+SMOKE_BUILD_CA ?=
+smoke:
+	SMOKE_BUILD_CA="$(SMOKE_BUILD_CA)" deploy/scripts/smoke.sh
+
+shellcheck:
+	shellcheck deploy/scripts/*.sh deploy/postgres/*.sh

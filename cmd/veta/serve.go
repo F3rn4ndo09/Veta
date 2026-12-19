@@ -110,7 +110,7 @@ func runServe(args []string) int {
 
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("listening", "addr", cfg.ListenAddr, "env", cfg.Env)
+		logger.Info("listening", "addr", cfg.ListenAddr, "env", cfg.Env, "version", version)
 		errCh <- srv.ListenAndServe()
 	}()
 
