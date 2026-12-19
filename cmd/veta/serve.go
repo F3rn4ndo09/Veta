@@ -16,6 +16,7 @@ import (
 
 	"github.com/f3rn4ndo09/veta/internal/platform/auth"
 	"github.com/f3rn4ndo09/veta/internal/platform/config"
+	"github.com/f3rn4ndo09/veta/internal/platform/crypto"
 	"github.com/f3rn4ndo09/veta/internal/platform/db"
 	"github.com/f3rn4ndo09/veta/internal/platform/httpx"
 	"github.com/f3rn4ndo09/veta/internal/platform/users"
@@ -30,7 +31,13 @@ func buildMux(cfg config.Config, pool *pgxpool.Pool) http.Handler {
 	us := users.NewService(pool)
 	sessions := auth.NewSessions(pool, cfg.SessionIdleTimeout, cfg.SessionAbsoluteTimeout, nil)
 	authn := auth.NewAuthenticator(pool, us, sessions, nil)
-	auth.NewHandler(authn, sessions, us, auth.HandlerConfig{BaseURL: cfg.BaseURL, TrustedProxies: cfg.TrustedProxies}).Register(mux)
+	ah := auth.NewHandler(authn, sessions, us, auth.HandlerConfig{BaseURL: cfg.BaseURL, TrustedProxies: cfg.TrustedProxies})
+	ah.Register(mux)
+	// config.Load guarantees a 32-byte key; without one (bare test configs) the
+	// MFA routes are simply not mounted.
+	if aead, err := crypto.NewAEAD(cfg.EncryptionKey); err == nil {
+		auth.NewMFAHandler(auth.NewMFA(pool, us, sessions, aead, nil), ah.Middleware()).Register(mux)
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"status":"ok"}`))

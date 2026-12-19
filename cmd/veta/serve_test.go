@@ -40,3 +40,15 @@ func TestBuildMux_ForeignOriginPostRejectedEverywhere(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildMux_MFARoutesMounted(t *testing.T) {
+	pool := testdb.New(t)
+	h := buildMux(config.Config{BaseURL: "https://veta.test", EncryptionKey: []byte("0123456789abcdef0123456789abcdef")}, pool)
+	r := httptest.NewRequest("POST", "/api/v1/auth/mfa/enroll", nil)
+	r.Header.Set("Origin", "https://veta.test")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	if rec.Code != 401 { // mounted and protected (404/405 would mean unmounted)
+		t.Fatalf("mfa enroll without session: %d", rec.Code)
+	}
+}

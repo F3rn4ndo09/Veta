@@ -30,3 +30,40 @@ DELETE FROM sessions WHERE token_hash = $1 RETURNING user_id;
 
 -- name: DeleteSessionsForUser :exec
 DELETE FROM sessions WHERE user_id = $1;
+
+-- name: LockUserByID :one
+SELECT * FROM users WHERE id = $1 FOR UPDATE;
+
+-- name: SetTOTPPending :exec
+UPDATE users
+SET totp_secret = $2, totp_enabled = false, totp_last_step = NULL, updated_at = $3
+WHERE id = $1;
+
+-- name: EnableTOTP :exec
+UPDATE users SET totp_enabled = true, totp_last_step = $2, updated_at = $3 WHERE id = $1;
+
+-- name: DisableTOTP :exec
+UPDATE users
+SET totp_secret = NULL, totp_enabled = false, totp_last_step = NULL, updated_at = $2
+WHERE id = $1;
+
+-- name: SetTOTPLastStep :exec
+UPDATE users SET totp_last_step = $2 WHERE id = $1;
+
+-- name: ListUnusedRecoveryCodes :many
+SELECT id, code_hash FROM mfa_recovery_codes WHERE user_id = $1 AND used_at IS NULL ORDER BY created_at, id;
+
+-- name: UseRecoveryCode :execrows
+UPDATE mfa_recovery_codes SET used_at = $2 WHERE id = $1 AND used_at IS NULL;
+
+-- name: DeleteRecoveryCodes :exec
+DELETE FROM mfa_recovery_codes WHERE user_id = $1;
+
+-- name: InsertRecoveryCode :exec
+INSERT INTO mfa_recovery_codes (user_id, code_hash) VALUES ($1, $2);
+
+-- name: ClearSessionMFAPending :execrows
+UPDATE sessions SET mfa_pending = false WHERE id = $1 AND mfa_pending;
+
+-- name: DeletePendingSessionsForUser :exec
+DELETE FROM sessions WHERE user_id = $1 AND mfa_pending;

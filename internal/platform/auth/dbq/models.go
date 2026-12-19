@@ -25,6 +25,14 @@ type AuditLog struct {
 	After     []byte
 }
 
+type MfaRecoveryCode struct {
+	ID        uuid.UUID
+	UserID    uuid.UUID
+	CodeHash  string
+	UsedAt    pgtype.Timestamptz
+	CreatedAt pgtype.Timestamptz
+}
+
 type Session struct {
 	ID         uuid.UUID
 	TokenHash  []byte
@@ -49,4 +57,5 @@ type User struct {
 	LockedUntil  pgtype.Timestamptz
 	CreatedAt    pgtype.Timestamptz
 	UpdatedAt    pgtype.Timestamptz
+	TotpLastStep pgtype.Int8
 }

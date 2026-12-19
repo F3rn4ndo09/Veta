@@ -21,16 +21,18 @@ const (
 	cookieName   = "veta_session"
 	maxLoginBody = 16 << 10
 	mfaPrefix    = "/api/v1/auth/mfa/"
+	authPrefix   = "/api/v1/auth/"
 	logoutPath   = "/api/v1/auth/logout"
 )
 
 const (
-	msgInvalid  = "Correo o contraseña incorrectos"
-	msgLocked   = "Cuenta bloqueada temporalmente. Intente más tarde."
-	msgInternal = "Error interno. Intente de nuevo."
-	msgBadReq   = "Solicitud inválida"
-	msgNoAuth   = "No autenticado"
-	msgCSRF     = "Origen no permitido"
+	msgInvalid   = "Correo o contraseña incorrectos"
+	msgLocked    = "Cuenta bloqueada temporalmente. Intente más tarde."
+	msgInternal  = "Error interno. Intente de nuevo."
+	msgBadReq    = "Solicitud inválida"
+	msgNoAuth    = "No autenticado"
+	msgCSRF      = "Origen no permitido"
+	msgMFAEnroll = "Debe activar la verificación en dos pasos para continuar"
 )
 
 type ctxKey int

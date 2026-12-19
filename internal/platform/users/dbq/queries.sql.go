@@ -28,7 +28,7 @@ func (q *Queries) CountUsers(ctx context.Context, q_ string) (int64, error) {
 const createUser = `-- name: CreateUser :one
 INSERT INTO users (email, full_name, password_hash)
 VALUES ($1, $2, $3)
-RETURNING id, email, full_name, password_hash, active, totp_secret, totp_enabled, failed_logins, locked_until, created_at, updated_at
+RETURNING id, email, full_name, password_hash, active, totp_secret, totp_enabled, failed_logins, locked_until, created_at, updated_at, totp_last_step
 `
 
 type CreateUserParams struct {
@@ -52,12 +52,13 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.LockedUntil,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.TotpLastStep,
 	)
 	return i, err
 }
 
 const getUser = `-- name: GetUser :one
-SELECT id, email, full_name, password_hash, active, totp_secret, totp_enabled, failed_logins, locked_until, created_at, updated_at FROM users WHERE id = $1
+SELECT id, email, full_name, password_hash, active, totp_secret, totp_enabled, failed_logins, locked_until, created_at, updated_at, totp_last_step FROM users WHERE id = $1
 `
 
 func (q *Queries) GetUser(ctx context.Context, id uuid.UUID) (User, error) {
@@ -75,12 +76,13 @@ func (q *Queries) GetUser(ctx context.Context, id uuid.UUID) (User, error) {
 		&i.LockedUntil,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.TotpLastStep,
 	)
 	return i, err
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, email, full_name, password_hash, active, totp_secret, totp_enabled, failed_logins, locked_until, created_at, updated_at FROM users WHERE email = $1
+SELECT id, email, full_name, password_hash, active, totp_secret, totp_enabled, failed_logins, locked_until, created_at, updated_at, totp_last_step FROM users WHERE email = $1
 `
 
 func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error) {
@@ -98,12 +100,13 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error
 		&i.LockedUntil,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.TotpLastStep,
 	)
 	return i, err
 }
 
 const getUserForUpdate = `-- name: GetUserForUpdate :one
-SELECT id, email, full_name, password_hash, active, totp_secret, totp_enabled, failed_logins, locked_until, created_at, updated_at FROM users WHERE id = $1 FOR UPDATE
+SELECT id, email, full_name, password_hash, active, totp_secret, totp_enabled, failed_logins, locked_until, created_at, updated_at, totp_last_step FROM users WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) GetUserForUpdate(ctx context.Context, id uuid.UUID) (User, error) {
@@ -121,12 +124,13 @@ func (q *Queries) GetUserForUpdate(ctx context.Context, id uuid.UUID) (User, err
 		&i.LockedUntil,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.TotpLastStep,
 	)
 	return i, err
 }
 
 const listUsers = `-- name: ListUsers :many
-SELECT id, email, full_name, password_hash, active, totp_secret, totp_enabled, failed_logins, locked_until, created_at, updated_at FROM users
+SELECT id, email, full_name, password_hash, active, totp_secret, totp_enabled, failed_logins, locked_until, created_at, updated_at, totp_last_step FROM users
 WHERE ($1::text = ''
        OR email::text ILIKE '%' || $1 || '%'
        OR full_name ILIKE '%' || $1 || '%')
@@ -161,6 +165,7 @@ func (q *Queries) ListUsers(ctx context.Context, arg ListUsersParams) ([]User, e
 			&i.LockedUntil,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.TotpLastStep,
 		); err != nil {
 			return nil, err
 		}
@@ -173,7 +178,7 @@ func (q *Queries) ListUsers(ctx context.Context, arg ListUsersParams) ([]User, e
 }
 
 const setUserActive = `-- name: SetUserActive :one
-UPDATE users SET active = $2, updated_at = now() WHERE id = $1 RETURNING id, email, full_name, password_hash, active, totp_secret, totp_enabled, failed_logins, locked_until, created_at, updated_at
+UPDATE users SET active = $2, updated_at = now() WHERE id = $1 RETURNING id, email, full_name, password_hash, active, totp_secret, totp_enabled, failed_logins, locked_until, created_at, updated_at, totp_last_step
 `
 
 type SetUserActiveParams struct {
@@ -196,6 +201,7 @@ func (q *Queries) SetUserActive(ctx context.Context, arg SetUserActiveParams) (U
 		&i.LockedUntil,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.TotpLastStep,
 	)
 	return i, err
 }
@@ -204,7 +210,7 @@ const setUserPassword = `-- name: SetUserPassword :one
 UPDATE users
 SET password_hash = $2, failed_logins = 0, locked_until = NULL, updated_at = now()
 WHERE id = $1
-RETURNING id, email, full_name, password_hash, active, totp_secret, totp_enabled, failed_logins, locked_until, created_at, updated_at
+RETURNING id, email, full_name, password_hash, active, totp_secret, totp_enabled, failed_logins, locked_until, created_at, updated_at, totp_last_step
 `
 
 type SetUserPasswordParams struct {
@@ -227,6 +233,7 @@ func (q *Queries) SetUserPassword(ctx context.Context, arg SetUserPasswordParams
 		&i.LockedUntil,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.TotpLastStep,
 	)
 	return i, err
 }

@@ -80,9 +80,10 @@ func (a *Authenticator) Login(ctx context.Context, email, pw, ip, ua string) (Lo
 	ctx = audit.WithActor(ctx, base)
 
 	var (
-		token   string
-		userID  uuid.UUID
-		outcome error // returned after the transaction has committed
+		token       string
+		userID      uuid.UUID
+		mfaRequired bool
+		outcome     error // returned after the transaction has committed
 	)
 	err := db.InTx(ctx, a.pool, func(tx pgx.Tx) error {
 		q := dbq.New(tx)
@@ -165,8 +166,10 @@ func (a *Authenticator) Login(ctx context.Context, email, pw, ip, ua string) (Lo
 				return fmt.Errorf("auth: rehash: %w", err)
 			}
 		}
-		// mfaPending stays false until MFA enrolment exists (task 6).
-		if token, err = a.sessions.create(ctx, q, row.ID, ip, ua, false); err != nil {
+		// With a second factor enrolled the session starts pending until
+		// MFA.Verify clears it; the middleware refuses it everywhere else.
+		mfaRequired = row.TotpEnabled
+		if token, err = a.sessions.create(ctx, q, row.ID, ip, ua, mfaRequired); err != nil {
 			return err
 		}
 		return audit.Record(actx, tx, audit.Entry{Action: "auth.login", Entity: "user", EntityID: id})
@@ -181,7 +184,7 @@ func (a *Authenticator) Login(ctx context.Context, email, pw, ip, ua string) (Lo
 	if err != nil {
 		return LoginResult{}, err
 	}
-	return LoginResult{Token: token, User: u}, nil
+	return LoginResult{Token: token, MFARequired: mfaRequired, User: u}, nil
 }
 
 // Logout revokes the session for token and audits it.
