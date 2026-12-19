@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 )
@@ -37,35 +36,37 @@ func RequestIDFrom(ctx context.Context) string {
 }
 
 // ClientIP returns the caller's IP. X-Forwarded-For is honored only when
-// RemoteAddr belongs to a CIDR listed in VETA_TRUSTED_PROXIES.
-func ClientIP(r *http.Request) string {
+// RemoteAddr belongs to one of the trusted proxy networks. The result is
+// always a valid IP: any unparsable hop makes the header untrustworthy and
+// the peer address is returned instead.
+func ClientIP(r *http.Request, trusted []*net.IPNet) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
 	}
+	peer := net.ParseIP(host)
 	xff := r.Header.Get("X-Forwarded-For")
-	if xff == "" || !trusted(host) {
+	if peer == nil || xff == "" || !isTrusted(peer, trusted) {
 		return host
 	}
 	// Walk right to left, skipping trusted proxies; the first untrusted hop
 	// is the client.
 	parts := strings.Split(xff, ",")
 	for i := len(parts) - 1; i >= 0; i-- {
-		ip := strings.TrimSpace(parts[i])
-		if ip != "" && !trusted(ip) {
-			return ip
+		ip := net.ParseIP(strings.TrimSpace(parts[i]))
+		if ip == nil {
+			return host
+		}
+		if !isTrusted(ip, trusted) {
+			return ip.String()
 		}
 	}
 	return host
 }
 
-func trusted(ipStr string) bool {
-	ip := net.ParseIP(ipStr)
-	if ip == nil {
-		return false
-	}
-	for _, c := range strings.Split(os.Getenv("VETA_TRUSTED_PROXIES"), ",") {
-		if _, n, err := net.ParseCIDR(strings.TrimSpace(c)); err == nil && n.Contains(ip) {
+func isTrusted(ip net.IP, trusted []*net.IPNet) bool {
+	for _, n := range trusted {
+		if n.Contains(ip) {
 			return true
 		}
 	}
@@ -83,7 +84,7 @@ func (s *statusWriter) WriteHeader(code int) {
 }
 
 // accessLog logs one line per request and recovers from panics.
-func accessLog(logger *slog.Logger) func(http.Handler) http.Handler {
+func accessLog(logger *slog.Logger, trusted []*net.IPNet) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
@@ -98,7 +99,7 @@ func accessLog(logger *slog.Logger) func(http.Handler) http.Handler {
 					"request_id", RequestIDFrom(r.Context()),
 					"method", r.Method, "path", r.URL.Path,
 					"status", sw.status, "duration_ms", time.Since(start).Milliseconds(),
-					"ip", ClientIP(r))
+					"ip", ClientIP(r, trusted))
 			}()
 			next.ServeHTTP(sw, r)
 		})

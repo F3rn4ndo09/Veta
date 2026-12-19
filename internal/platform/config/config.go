@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"time"
 )
@@ -19,6 +20,7 @@ type Config struct {
 	SessionIdleTimeout     time.Duration
 	SessionAbsoluteTimeout time.Duration
 	Env                    string
+	TrustedProxies         []*net.IPNet
 }
 
 // Load reads the configuration through getenv (usually os.Getenv).
@@ -46,6 +48,9 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 
 	var err error
+	if cfg.TrustedProxies, err = cidrs(getenv("VETA_TRUSTED_PROXIES")); err != nil {
+		errs = append(errs, fmt.Errorf("VETA_TRUSTED_PROXIES: %w", err))
+	}
 	if cfg.SessionIdleTimeout, err = duration(getenv, "VETA_SESSION_IDLE", 30*time.Minute); err != nil {
 		errs = append(errs, err)
 	}
@@ -76,4 +81,21 @@ func duration(getenv func(string) string, name string, def time.Duration) (time.
 		return 0, fmt.Errorf("%s must be a positive duration, got %q", name, raw)
 	}
 	return d, nil
+}
+
+// cidrs parses a comma-separated CIDR list; empty input yields no entries.
+func cidrs(raw string) ([]*net.IPNet, error) {
+	var out []*net.IPNet
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		_, n, err := net.ParseCIDR(part)
+		if err != nil {
+			return nil, fmt.Errorf("invalid CIDR %q", part)
+		}
+		out = append(out, n)
+	}
+	return out, nil
 }

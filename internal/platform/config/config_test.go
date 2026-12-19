@@ -70,3 +70,25 @@ func TestLoad_InvalidValues(t *testing.T) {
 		}
 	}
 }
+
+func TestLoad_TrustedProxies(t *testing.T) {
+	base := map[string]string{"VETA_DATABASE_URL": "postgres://x", "VETA_ENCRYPTION_KEY": key(32)}
+	with := func(v string) map[string]string {
+		m := map[string]string{"VETA_TRUSTED_PROXIES": v}
+		for k, x := range base {
+			m[k] = x
+		}
+		return m
+	}
+	cfg, err := Load(env(with("10.0.0.0/8, 192.168.1.0/24")))
+	if err != nil || len(cfg.TrustedProxies) != 2 || cfg.TrustedProxies[0].String() != "10.0.0.0/8" {
+		t.Fatalf("got %v, %v", cfg.TrustedProxies, err)
+	}
+	if cfg, err = Load(env(with(""))); err != nil || len(cfg.TrustedProxies) != 0 {
+		t.Fatalf("empty: %v, %v", cfg.TrustedProxies, err)
+	}
+	_, err = Load(env(with("10.0.0.0/8,nope")))
+	if err == nil || !strings.Contains(err.Error(), "VETA_TRUSTED_PROXIES") {
+		t.Fatalf("err = %v", err)
+	}
+}

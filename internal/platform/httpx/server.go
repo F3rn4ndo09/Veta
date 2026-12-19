@@ -15,7 +15,7 @@ func NewServer(cfg config.Config, logger *slog.Logger, routes func(mux *http.Ser
 	routes(mux)
 	return &http.Server{
 		Addr:              cfg.ListenAddr,
-		Handler:           RequestID(accessLog(logger)(mux)),
+		Handler:           RequestID(accessLog(logger, cfg.TrustedProxies)(mux)),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,
