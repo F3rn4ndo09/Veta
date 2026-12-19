@@ -59,7 +59,11 @@ WHERE u.id = $1 AND u.active;
 
 -- name: UserRequiresMFA :one
 SELECT EXISTS (
-    SELECT 1 FROM user_roles ur
+    SELECT 1 FROM users u
+    JOIN user_roles ur ON ur.user_id = u.id
     JOIN roles r ON r.id = ur.role_id
-    WHERE ur.user_id = $1 AND r.requires_mfa
+    WHERE u.id = $1 AND u.active AND r.requires_mfa
 ) AS requires_mfa;
+
+-- name: UserHoldsRole :one
+SELECT EXISTS (SELECT 1 FROM user_roles WHERE user_id = $1 AND role_id = $2) AS holds;

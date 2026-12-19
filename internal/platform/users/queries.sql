@@ -86,3 +86,19 @@ DELETE FROM user_roles WHERE user_id = $1;
 
 -- name: InsertUserRole :exec
 INSERT INTO user_roles (user_id, role_id, sede_id) VALUES ($1, $2, $3);
+
+-- name: HoldsAdminRole :one
+SELECT EXISTS (
+    SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+    WHERE ur.user_id = $1 AND r.key = 'admin_sistema'
+) AS holds;
+
+-- name: UserEffectivePermissions :many
+SELECT DISTINCT rp.permission
+FROM users u
+JOIN user_roles ur ON ur.user_id = u.id
+JOIN role_permissions rp ON rp.role_id = ur.role_id
+WHERE u.id = $1 AND u.active;
+
+-- name: ListRolePermissionKeys :many
+SELECT permission FROM role_permissions WHERE role_id = $1;

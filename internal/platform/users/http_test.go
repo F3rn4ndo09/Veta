@@ -3,6 +3,7 @@ package users_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -56,6 +57,10 @@ func newStack(t *testing.T) *stack {
 	rs := rbac.NewService(pool)
 	users.NewHandler(users.HandlerDeps{
 		Service: us, Sessions: sessions, MFA: mfa,
+		Caller: func(r *http.Request) (uuid.UUID, bool) {
+			u, ok := auth.CurrentUser(r.Context())
+			return u.ID, ok
+		},
 		Can: func(r *http.Request, perm string) (bool, error) {
 			u, _ := auth.CurrentUser(r.Context())
 			return authz.Can(r.Context(), u.ID, rbac.Permission(perm), nil)
@@ -203,35 +208,132 @@ func TestUsersAPI_RequiresPermission(t *testing.T) {
 	}
 }
 
-func TestPatch_DeactivateNeedsItsOwnPermission(t *testing.T) {
-	s := newStack(t)
-	editor := s.user("compras")
-	target := s.user("asesor_comercial")
-	admin := s.user("admin_sistema")
-	ack := s.login(admin)
-	s.do("PUT", "/api/v1/roles/"+s.role("compras").String()+"/permissions", `{"permissions":["sistema.usuarios.editar"]}`, ack)
-	ck := s.login(editor)
-	tck := s.login(target)
+func (s *stack) grant(adminCk *http.Cookie, role string, perms string) {
+	s.t.Helper()
+	rec := s.do("PUT", "/api/v1/roles/"+s.role(role).String()+"/permissions", `{"permissions":[`+perms+`]}`, adminCk)
+	if rec.Code != 200 {
+		s.t.Fatalf("grant %s: %d %s", role, rec.Code, rec.Body)
+	}
+}
 
-	if rec := s.do("PATCH", "/api/v1/users/"+target.ID.String(), `{"full_name":"Nuevo Nombre"}`, ck); rec.Code != 200 {
-		t.Fatalf("rename: %d %s", rec.Code, rec.Body)
+func TestPatch_PerFieldPermissions(t *testing.T) {
+	s := newStack(t)
+	editor := s.user("compras")        // editar only
+	deactivator := s.user("disenador") // desactivar only
+	target := s.user("asesor_comercial")
+	ack := s.login(s.user("admin_sistema"))
+	s.grant(ack, "compras", `"sistema.usuarios.editar"`)
+	s.grant(ack, "disenador", `"sistema.usuarios.desactivar"`)
+	eck, dck, tck := s.login(editor), s.login(deactivator), s.login(target)
+	path := "/api/v1/users/" + target.ID.String()
+
+	if rec := s.do("PATCH", path, `{"full_name":"Nuevo Nombre"}`, eck); rec.Code != 200 {
+		t.Fatalf("editar renames: %d %s", rec.Code, rec.Body)
 	}
-	if rec := s.do("PATCH", "/api/v1/users/"+target.ID.String(), `{"active":false}`, ck); rec.Code != 403 {
-		t.Fatalf("deactivate without permission: %d", rec.Code)
+	if rec := s.do("PATCH", path, `{"active":false}`, eck); rec.Code != 403 {
+		t.Fatalf("editar-only must not deactivate: %d", rec.Code)
 	}
-	if rec := s.do("PATCH", "/api/v1/users/"+target.ID.String(), `{"active":false}`, ack); rec.Code != 200 {
-		t.Fatalf("deactivate: %d %s", rec.Code, rec.Body)
+	if rec := s.do("PATCH", path, `{"full_name":"Otro"}`, dck); rec.Code != 403 {
+		t.Fatalf("desactivar-only must not rename: %d", rec.Code)
+	}
+	if rec := s.do("PATCH", path, `{"full_name":"Otro","active":false}`, dck); rec.Code != 403 {
+		t.Fatalf("both fields need both permissions: %d", rec.Code)
+	}
+	if rec := s.do("PATCH", path, `{"active":false}`, dck); rec.Code != 200 {
+		t.Fatalf("desactivar deactivates: %d %s", rec.Code, rec.Body)
 	}
 	if rec := s.do("GET", "/api/v1/auth/me", "", tck); rec.Code != 401 {
 		t.Fatalf("deactivated user's session must stop working: %d", rec.Code)
 	}
-	var sessions int
-	_ = s.pool.QueryRow(context.Background(), `SELECT count(*) FROM sessions WHERE user_id=$1`, target.ID).Scan(&sessions)
-	if sessions != 0 {
-		t.Fatalf("sessions left: %d", sessions)
+	if rec := s.do("PATCH", path, `{"active":true}`, dck); rec.Code != 200 {
+		t.Fatalf("reactivation uses desactivar: %d %s", rec.Code, rec.Body)
 	}
-	if s.auditCount("user.set_active") != 1 || s.auditCount("user.update") != 1 {
+	if rec := s.do("PATCH", path, `{}`, ack); rec.Code != 400 {
+		t.Fatalf("empty patch: %d", rec.Code)
+	}
+	if rec := s.do("PATCH", path, `{"full_name":"X","bogus":1}`, ack); rec.Code != 400 {
+		t.Fatalf("unknown field: %d", rec.Code)
+	}
+	if s.auditCount("user.set_active") != 2 || s.auditCount("user.update") != 1 {
 		t.Fatal("changes not audited")
+	}
+}
+
+func TestPatch_IsAtomic(t *testing.T) {
+	s := newStack(t)
+	admin := s.user("admin_sistema")
+	ack := s.login(admin)
+	rec := s.do("PATCH", "/api/v1/users/"+admin.ID.String(), `{"full_name":"Renombrado","active":false}`, ack)
+	if rec.Code != 409 || code(t, rec) != "last_admin" {
+		t.Fatalf("patch last admin: %d %s", rec.Code, rec.Body)
+	}
+	got, err := s.us.Get(context.Background(), admin.ID)
+	if err != nil || got.FullName != admin.FullName || !got.Active {
+		t.Fatalf("rename leaked despite the 409: %+v %v", got, err)
+	}
+	if s.auditCount("user.update") != 0 {
+		t.Fatal("audit row leaked")
+	}
+}
+
+func TestEscalation(t *testing.T) {
+	s := newStack(t)
+	ack := s.login(s.user("admin_sistema"))
+	// Operator role: can edit users and roles; holds no other power.
+	s.grant(ack, "compras", `"sistema.usuarios.editar","sistema.roles.editar","sistema.roles.ver","core.terceros.ver"`)
+	op := s.user("compras")
+	ock := s.login(op)
+	victim := s.user("asesor_comercial")
+	other := s.user("admin_sistema")
+	rolesPath := func(id uuid.UUID) string { return "/api/v1/users/" + id.String() + "/roles" }
+	forbidden := func(what string, rec *httptest.ResponseRecorder) {
+		t.Helper()
+		if rec.Code != 403 || code(t, rec) != "insufficient_privilege" {
+			t.Fatalf("%s: %d %s", what, rec.Code, rec.Body)
+		}
+	}
+
+	// (a) admin_sistema is for administrators only.
+	forbidden("self grant admin", s.do("POST", rolesPath(op.ID), `{"roles":[{"role_key":"compras"},{"role_key":"admin_sistema"}]}`, ock))
+	forbidden("grant admin to other", s.do("POST", rolesPath(victim.ID), `{"roles":[{"role_key":"admin_sistema"}]}`, ock))
+	forbidden("strip admin", s.do("POST", rolesPath(other.ID), `{"roles":[]}`, ock))
+	forbidden("reset admin mfa", s.do("POST", "/api/v1/users/"+other.ID.String()+"/reset-mfa", "", ock))
+	forbidden("rename admin", s.do("PATCH", "/api/v1/users/"+other.ID.String(), `{"full_name":"Hackeado"}`, ock))
+	// (b) removing a role whose permissions the caller lacks is refused too.
+	forbidden("remove broader role", s.do("POST", rolesPath(victim.ID), `{"roles":[]}`, ock))
+	// (b) subset rule: contador has terceros.exportar, which op lacks.
+	forbidden("assign broader role", s.do("POST", rolesPath(victim.ID), `{"roles":[{"role_key":"contador"}]}`, ock))
+	// (b) no self changes, even to a harmless role.
+	forbidden("self change", s.do("POST", rolesPath(op.ID), `{"roles":[{"role_key":"compras"},{"role_key":"disenador"}]}`, ock))
+	// (c) cannot edit a role one holds.
+	forbidden("edit own role", s.do("PUT", "/api/v1/roles/"+s.role("compras").String()+"/permissions", `{"permissions":["sistema.usuarios.editar"]}`, ock))
+	// (c) cannot add a permission one does not hold.
+	forbidden("add missing permission", s.do("PUT", "/api/v1/roles/"+s.role("disenador").String()+"/permissions", `{"permissions":["core.terceros.exportar"]}`, ock))
+	if rec := s.do("PUT", "/api/v1/roles/"+s.role("disenador").String()+"/permissions", `{"permissions":["sistema.usuarios.crear"]}`, ock); rec.Code != 403 {
+		t.Fatalf("add missing permission 2: %d", rec.Code)
+	}
+	// Nothing leaked: admin intact, victim unchanged.
+	if rs, _ := s.us.Roles(context.Background(), other.ID); len(rs) != 1 || rs[0].RoleKey != "admin_sistema" {
+		t.Fatalf("admin roles changed: %+v", rs)
+	}
+	if got, _ := s.us.Get(context.Background(), other.ID); got.FullName != other.FullName {
+		t.Fatal("admin renamed")
+	}
+
+	// Positive cases: subset roles, and adding/removing held permissions.
+	newbie := s.user()
+	if rec := s.do("POST", rolesPath(newbie.ID), `{"roles":[{"role_key":"compras"}]}`, ock); rec.Code != 200 {
+		t.Fatalf("assign subset role: %d %s", rec.Code, rec.Body)
+	}
+	if rec := s.do("PUT", "/api/v1/roles/"+s.role("disenador").String()+"/permissions", `{"permissions":["core.terceros.ver"]}`, ock); rec.Code != 200 {
+		t.Fatalf("add held permission: %d %s", rec.Code, rec.Body)
+	}
+	if rec := s.do("PUT", "/api/v1/roles/"+s.role("disenador").String()+"/permissions", `{"permissions":[]}`, ock); rec.Code != 200 {
+		t.Fatalf("remove permissions: %d %s", rec.Code, rec.Body)
+	}
+	// Administrators keep full power.
+	if rec := s.do("POST", rolesPath(victim.ID), `{"roles":[{"role_key":"contador"}]}`, ack); rec.Code != 200 {
+		t.Fatalf("admin assigns any role: %d %s", rec.Code, rec.Body)
 	}
 }
 
@@ -323,9 +425,12 @@ func TestLastAdminGuard(t *testing.T) {
 	if rec := s.do("PATCH", "/api/v1/users/"+other.ID.String(), `{"active":false}`, ock); rec.Code != 409 {
 		t.Fatalf("now the last admin again: %d", rec.Code)
 	}
-	// A sede-scoped admin assignment still counts as an administrator.
-	if err := s.us.SetRoles(context.Background(), other.ID, []users.AssignmentInput{{RoleKey: "admin_sistema", SedeID: ptr(uuid.New())}}); err != nil {
-		t.Fatalf("keeping admin with a sede scope: %v", err)
+	// admin_sistema cannot be scoped to a sede.
+	if err := s.us.SetRoles(context.Background(), other.ID, []users.AssignmentInput{{RoleKey: "admin_sistema", SedeID: ptr(uuid.New())}}); !errors.Is(err, users.ErrInvalidInput) {
+		t.Fatalf("sede-scoped admin_sistema: %v", err)
+	}
+	if rec := s.do("POST", "/api/v1/users/"+other.ID.String()+"/roles", `{"roles":[{"role_key":"admin_sistema","sede_id":"`+uuid.NewString()+`"}]}`, ock); rec.Code != 400 {
+		t.Fatalf("sede-scoped admin_sistema over HTTP: %d %s", rec.Code, rec.Body)
 	}
 }
 
@@ -378,13 +483,9 @@ func TestLastAdminGuard_Concurrent(t *testing.T) {
 func TestMFA_RequiredRoleForcesEnrollment(t *testing.T) {
 	s := newStack(t)
 	contador := s.user("contador")
-	admin := s.user("admin_sistema")
-	// Give the contador the permission, so only the MFA gate can stop it.
-	if err := s.us.SetRoles(context.Background(), contador.ID, []users.AssignmentInput{{RoleKey: "contador"}}); err != nil {
-		t.Fatal(err)
-	}
-	ack := s.login(admin)
-	s.do("PUT", "/api/v1/roles/"+s.role("contador").String()+"/permissions", `{"permissions":["sistema.usuarios.ver"]}`, ack)
+	ack := s.login(s.user("admin_sistema"))
+	// The contador's role HAS the permission, so only the MFA gate can stop it.
+	s.grant(ack, "contador", `"sistema.usuarios.ver"`)
 	ck := s.loginRaw(contador)
 	rec := s.do("GET", "/api/v1/users", "", ck)
 	if rec.Code != 403 || code(t, rec) != "mfa_enrollment_required" {
@@ -393,10 +494,17 @@ func TestMFA_RequiredRoleForcesEnrollment(t *testing.T) {
 	if rec := s.do("GET", "/api/v1/auth/me", "", ck); rec.Code != 200 {
 		t.Fatalf("auth routes must stay reachable: %d", rec.Code)
 	}
-	// Roles that do not require 2FA pass.
+	// After enrolling the same session passes.
+	if _, err := s.pool.Exec(context.Background(), `UPDATE users SET totp_enabled = true WHERE id = $1`, contador.ID); err != nil {
+		t.Fatal(err)
+	}
+	if rec := s.do("GET", "/api/v1/users", "", ck); rec.Code != 200 {
+		t.Fatalf("contador after enrolling: %d %s", rec.Code, rec.Body)
+	}
+	// Roles that do not require 2FA pass without enrolling.
 	compras := s.user("compras")
-	s.do("PUT", "/api/v1/roles/"+s.role("compras").String()+"/permissions", `{"permissions":["sistema.usuarios.ver"]}`, ack)
-	if rec := s.do("GET", "/api/v1/users", "", s.login(compras)); rec.Code != 200 {
+	s.grant(ack, "compras", `"sistema.usuarios.ver"`)
+	if rec := s.do("GET", "/api/v1/users", "", s.loginRaw(compras)); rec.Code != 200 {
 		t.Fatalf("compras: %d %s", rec.Code, rec.Body)
 	}
 }
@@ -464,9 +572,13 @@ func TestAuditRoute_BehindPermission(t *testing.T) {
 }
 
 func TestPermissionConstantsMatchCatalog(t *testing.T) {
-	for _, k := range []string{"sistema.usuarios.ver", "sistema.usuarios.crear", "sistema.usuarios.editar", "sistema.usuarios.desactivar"} {
+	for _, k := range []string{users.PermVer, users.PermCrear, users.PermEditar, users.PermDesactivar} {
 		if !rbac.Valid(k) {
 			t.Errorf("%s not in catalog", k)
 		}
+	}
+	if users.PermVer != string(rbac.UsuariosVer) || users.PermCrear != string(rbac.UsuariosCrear) ||
+		users.PermEditar != string(rbac.UsuariosEditar) || users.PermDesactivar != string(rbac.UsuariosDesactivar) {
+		t.Error("users permission constants differ from rbac constants")
 	}
 }

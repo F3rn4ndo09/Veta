@@ -186,6 +186,20 @@ func (q *Queries) GetUserForUpdate(ctx context.Context, id uuid.UUID) (User, err
 	return i, err
 }
 
+const holdsAdminRole = `-- name: HoldsAdminRole :one
+SELECT EXISTS (
+    SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+    WHERE ur.user_id = $1 AND r.key = 'admin_sistema'
+) AS holds
+`
+
+func (q *Queries) HoldsAdminRole(ctx context.Context, userID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, holdsAdminRole, userID)
+	var holds bool
+	err := row.Scan(&holds)
+	return holds, err
+}
+
 const insertUserRole = `-- name: InsertUserRole :exec
 INSERT INTO user_roles (user_id, role_id, sede_id) VALUES ($1, $2, $3)
 `
@@ -249,6 +263,30 @@ func (q *Queries) ListAssignmentsForUsers(ctx context.Context, ids []uuid.UUID) 
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRolePermissionKeys = `-- name: ListRolePermissionKeys :many
+SELECT permission FROM role_permissions WHERE role_id = $1
+`
+
+func (q *Queries) ListRolePermissionKeys(ctx context.Context, roleID uuid.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, listRolePermissionKeys, roleID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var permission string
+		if err := rows.Scan(&permission); err != nil {
+			return nil, err
+		}
+		items = append(items, permission)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -458,4 +496,32 @@ func (q *Queries) UpdateUserProfile(ctx context.Context, arg UpdateUserProfilePa
 		&i.TotpLastStep,
 	)
 	return i, err
+}
+
+const userEffectivePermissions = `-- name: UserEffectivePermissions :many
+SELECT DISTINCT rp.permission
+FROM users u
+JOIN user_roles ur ON ur.user_id = u.id
+JOIN role_permissions rp ON rp.role_id = ur.role_id
+WHERE u.id = $1 AND u.active
+`
+
+func (q *Queries) UserEffectivePermissions(ctx context.Context, id uuid.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, userEffectivePermissions, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var permission string
+		if err := rows.Scan(&permission); err != nil {
+			return nil, err
+		}
+		items = append(items, permission)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

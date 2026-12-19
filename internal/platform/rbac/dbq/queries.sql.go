@@ -198,6 +198,22 @@ func (q *Queries) UserHasAdminRole(ctx context.Context, id uuid.UUID) (bool, err
 	return is_admin, err
 }
 
+const userHoldsRole = `-- name: UserHoldsRole :one
+SELECT EXISTS (SELECT 1 FROM user_roles WHERE user_id = $1 AND role_id = $2) AS holds
+`
+
+type UserHoldsRoleParams struct {
+	UserID uuid.UUID
+	RoleID uuid.UUID
+}
+
+func (q *Queries) UserHoldsRole(ctx context.Context, arg UserHoldsRoleParams) (bool, error) {
+	row := q.db.QueryRow(ctx, userHoldsRole, arg.UserID, arg.RoleID)
+	var holds bool
+	err := row.Scan(&holds)
+	return holds, err
+}
+
 const userPermissionKeys = `-- name: UserPermissionKeys :many
 SELECT DISTINCT rp.permission
 FROM users u
@@ -229,14 +245,15 @@ func (q *Queries) UserPermissionKeys(ctx context.Context, id uuid.UUID) ([]strin
 
 const userRequiresMFA = `-- name: UserRequiresMFA :one
 SELECT EXISTS (
-    SELECT 1 FROM user_roles ur
+    SELECT 1 FROM users u
+    JOIN user_roles ur ON ur.user_id = u.id
     JOIN roles r ON r.id = ur.role_id
-    WHERE ur.user_id = $1 AND r.requires_mfa
+    WHERE u.id = $1 AND u.active AND r.requires_mfa
 ) AS requires_mfa
 `
 
-func (q *Queries) UserRequiresMFA(ctx context.Context, userID uuid.UUID) (bool, error) {
-	row := q.db.QueryRow(ctx, userRequiresMFA, userID)
+func (q *Queries) UserRequiresMFA(ctx context.Context, id uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, userRequiresMFA, id)
 	var requires_mfa bool
 	err := row.Scan(&requires_mfa)
 	return requires_mfa, err

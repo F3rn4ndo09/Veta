@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/f3rn4ndo09/veta/internal/platform/auth"
 	"github.com/f3rn4ndo09/veta/internal/platform/httpx"
 )
 
@@ -46,12 +47,20 @@ func (h *Handler) setPermissions(w http.ResponseWriter, r *http.Request) {
 		Permissions []string `json:"permissions"`
 	}
 	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil || dec.More() || in.Permissions == nil {
 		httpx.WriteError(w, http.StatusBadRequest, "bad_request", "Solicitud inválida")
 		return
 	}
-	role, err := h.svc.SetPermissions(r.Context(), id, in.Permissions)
+	u, ok := auth.CurrentUser(r.Context())
+	if !ok {
+		httpx.WriteError(w, http.StatusUnauthorized, "unauthenticated", "No autenticado")
+		return
+	}
+	role, err := h.svc.SetPermissions(r.Context(), u.ID, id, in.Permissions)
 	switch {
+	case errors.Is(err, ErrInsufficientPrivilege):
+		httpx.WriteError(w, http.StatusForbidden, "insufficient_privilege", "No tiene privilegios suficientes para este cambio")
 	case errors.Is(err, ErrUnknownPermission):
 		httpx.WriteError(w, http.StatusBadRequest, "unknown_permission", "Permiso desconocido")
 	case errors.Is(err, ErrProtectedRole):

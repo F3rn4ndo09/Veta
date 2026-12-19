@@ -113,6 +113,11 @@ func (a *Authorizer) Access(ctx context.Context, userID uuid.UUID) (auth.Access,
 // authentication, then the MFA enrolment gate, then the permission check.
 func (a *Authorizer) Guard(authn, gate func(http.Handler) http.Handler) func(perm string) func(http.Handler) http.Handler {
 	return func(perm string) func(http.Handler) http.Handler {
+		// An empty perm means authentication and the MFA gate only; the
+		// handler then checks permissions itself (PATCH users).
+		if perm == "" {
+			return func(next http.Handler) http.Handler { return authn(gate(next)) }
+		}
 		req := a.Require(Permission(perm))
 		return func(next http.Handler) http.Handler {
 			return authn(gate(req(next)))

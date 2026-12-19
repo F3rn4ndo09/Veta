@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/f3rn4ndo09/veta/internal/platform/audit"
@@ -51,6 +52,10 @@ func buildMux(cfg config.Config, pool *pgxpool.Pool) http.Handler {
 	}
 	users.NewHandler(users.HandlerDeps{
 		Service: us, Sessions: sessions, MFA: mfa,
+		Caller: func(r *http.Request) (uuid.UUID, bool) {
+			u, ok := auth.CurrentUser(r.Context())
+			return u.ID, ok
+		},
 		Can: func(r *http.Request, perm string) (bool, error) {
 			u, ok := auth.CurrentUser(r.Context())
 			if !ok {

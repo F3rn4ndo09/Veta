@@ -32,6 +32,9 @@ var (
 	// ErrInvalidInput marks validation failures whose message is safe to show
 	// to the user (Spanish).
 	ErrInvalidInput = errors.New("users: invalid input")
+	// ErrInsufficientPrivilege is returned when the caller may not make the
+	// change (privilege escalation rules).
+	ErrInsufficientPrivilege = errors.New("users: insufficient privilege")
 )
 
 // User is a stored account. Secret fields never reach JSON or the audit log.
@@ -130,8 +133,11 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (User, error) {
 		for i, k := range in.RoleKeys {
 			assignments[i] = AssignmentInput{RoleKey: k}
 		}
-		_, err = replaceRoles(ctx, tx, out.ID, assignments)
-		return err
+		after, err := resolveRoles(ctx, dbq.New(tx), assignments)
+		if err != nil {
+			return err
+		}
+		return applyRoles(ctx, tx, out.ID, nil, after)
 	})
 	if err != nil {
 		return User{}, err
@@ -187,11 +193,43 @@ func (s *Service) List(ctx context.Context, q string, limit, offset int) ([]User
 }
 
 // SetActive activates or deactivates a user. Deactivating the last active
-// administrator fails with ErrLastAdmin.
+// administrator fails with ErrLastAdmin. Trusted (no privilege check).
 func (s *Service) SetActive(ctx context.Context, id uuid.UUID, active bool) error {
-	return db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+	_, _, err := s.Patch(ctx, nil, id, PatchInput{Active: &active})
+	return err
+}
+
+// PatchInput lists the fields to change; nil fields stay as they are.
+type PatchInput struct {
+	Email    *string
+	FullName *string
+	Active   *bool
+}
+
+// Patch applies profile and active changes in ONE transaction, so a failing
+// guard (e.g. ErrLastAdmin) leaves nothing changed. With a non-nil caller,
+// only an administrator may patch a user holding admin_sistema
+// (ErrInsufficientPrivilege). It returns the resulting user and whether the
+// active flag changed.
+func (s *Service) Patch(ctx context.Context, caller *uuid.UUID, id uuid.UUID, in PatchInput) (User, bool, error) {
+	var email, name string
+	if in.Email != nil {
+		email = NormalizeEmail(*in.Email)
+		if a, err := mail.ParseAddress(email); err != nil || a.Address != email {
+			return User{}, false, invalid("correo inválido")
+		}
+	}
+	if in.FullName != nil {
+		name = strings.TrimSpace(*in.FullName)
+		if name == "" {
+			return User{}, false, invalid("el nombre es obligatorio")
+		}
+	}
+	var out User
+	activeChanged := false
+	err := db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		q := dbq.New(tx)
-		if !active {
+		if in.Active != nil && !*in.Active {
 			// Lock the admin set first (statement 1), count afterwards (statement 2).
 			if _, err := q.LockAdminCandidates(ctx, id); err != nil {
 				return fmt.Errorf("users: lock admins: %w", err)
@@ -202,57 +240,65 @@ func (s *Service) SetActive(ctx context.Context, id uuid.UUID, active bool) erro
 			_, err = one(before, err)
 			return err
 		}
-		wasAdmin := false
-		if !active {
-			if wasAdmin, err = q.IsActiveAdmin(ctx, id); err != nil {
-				return fmt.Errorf("users: admin check: %w", err)
+		if caller != nil {
+			if err := requireAdminForAdminTarget(ctx, q, *caller, id); err != nil {
+				return err
 			}
 		}
-		after, err := q.SetUserActive(ctx, dbq.SetUserActiveParams{ID: id, Active: active})
+		wasAdmin, err := q.IsActiveAdmin(ctx, id)
 		if err != nil {
-			return fmt.Errorf("users: user.set_active: %w", err)
+			return fmt.Errorf("users: admin check: %w", err)
 		}
-		if err := guardLastAdmin(ctx, q, wasAdmin); err != nil {
-			return err
+		cur := before
+		if in.Email != nil || in.FullName != nil {
+			e, n := cur.Email, cur.FullName
+			if in.Email != nil {
+				e = email
+			}
+			if in.FullName != nil {
+				n = name
+			}
+			after, err := q.UpdateUserProfile(ctx, dbq.UpdateUserProfileParams{ID: id, Email: e, FullName: n})
+			if err != nil {
+				var pgErr *pgconn.PgError
+				if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "users_email_key" {
+					return ErrEmailTaken
+				}
+				return fmt.Errorf("users: update profile: %w", err)
+			}
+			if err := audit.Record(ctx, tx, audit.Entry{
+				Action: "user.update", Entity: "user", EntityID: id.String(), Before: fromRow(cur), After: fromRow(after),
+			}); err != nil {
+				return err
+			}
+			cur = after
 		}
-		return audit.Record(ctx, tx, audit.Entry{
-			Action: "user.set_active", Entity: "user", EntityID: id.String(), Before: fromRow(before), After: fromRow(after),
-		})
+		if in.Active != nil && (*in.Active != cur.Active || caller == nil) {
+			after, err := q.SetUserActive(ctx, dbq.SetUserActiveParams{ID: id, Active: *in.Active})
+			if err != nil {
+				return fmt.Errorf("users: user.set_active: %w", err)
+			}
+			if err := guardLastAdmin(ctx, q, wasAdmin && !*in.Active); err != nil {
+				return err
+			}
+			if err := audit.Record(ctx, tx, audit.Entry{
+				Action: "user.set_active", Entity: "user", EntityID: id.String(), Before: fromRow(cur), After: fromRow(after),
+			}); err != nil {
+				return err
+			}
+			activeChanged = *in.Active != cur.Active
+			cur = after
+		}
+		out = fromRow(cur)
+		return nil
 	})
+	return out, activeChanged, err
 }
 
-// UpdateProfile changes the email and full name of a user.
-func (s *Service) UpdateProfile(ctx context.Context, id uuid.UUID, email, fullName string) (User, error) {
-	email = NormalizeEmail(email)
-	if a, err := mail.ParseAddress(email); err != nil || a.Address != email {
-		return User{}, invalid("correo inválido")
-	}
-	fullName = strings.TrimSpace(fullName)
-	if fullName == "" {
-		return User{}, invalid("el nombre es obligatorio")
-	}
-	var out User
-	err := db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		q := dbq.New(tx)
-		before, err := q.GetUserForUpdate(ctx, id)
-		if err != nil {
-			_, err = one(before, err)
-			return err
-		}
-		after, err := q.UpdateUserProfile(ctx, dbq.UpdateUserProfileParams{ID: id, Email: email, FullName: fullName})
-		if err != nil {
-			var pgErr *pgconn.PgError
-			if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "users_email_key" {
-				return ErrEmailTaken
-			}
-			return fmt.Errorf("users: update profile: %w", err)
-		}
-		out = fromRow(after)
-		return audit.Record(ctx, tx, audit.Entry{
-			Action: "user.update", Entity: "user", EntityID: id.String(), Before: fromRow(before), After: out,
-		})
-	})
-	return out, err
+// AuthorizeTarget fails with ErrInsufficientPrivilege when target holds
+// admin_sistema and caller is not an active administrator.
+func (s *Service) AuthorizeTarget(ctx context.Context, caller, target uuid.UUID) error {
+	return requireAdminForAdminTarget(ctx, dbq.New(s.pool), caller, target)
 }
 
 // SetPassword validates and replaces the user's password, clearing any lockout.

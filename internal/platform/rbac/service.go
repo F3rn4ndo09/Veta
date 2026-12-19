@@ -13,12 +13,15 @@ import (
 	"github.com/f3rn4ndo09/veta/internal/platform/audit"
 	"github.com/f3rn4ndo09/veta/internal/platform/db"
 	"github.com/f3rn4ndo09/veta/internal/platform/rbac/dbq"
+	"github.com/f3rn4ndo09/veta/internal/platform/users"
 )
 
 var (
 	ErrRoleNotFound      = errors.New("rbac: role not found")
 	ErrProtectedRole     = errors.New("rbac: role permissions cannot be edited")
 	ErrUnknownPermission = errors.New("rbac: unknown permission")
+	// ErrInsufficientPrivilege: the caller may not grant that permission set.
+	ErrInsufficientPrivilege = users.ErrInsufficientPrivilege
 )
 
 // Role is a role with its explicit permission keys. admin_sistema reports
@@ -72,8 +75,9 @@ func toRole(r dbq.Role, perms []string) Role {
 
 // SetPermissions replaces the permissions of a role, audited in the same
 // transaction. Unknown keys fail with ErrUnknownPermission and admin_sistema
-// with ErrProtectedRole.
-func (s *Service) SetPermissions(ctx context.Context, roleID uuid.UUID, keys []string) (Role, error) {
+// with ErrProtectedRole. A non-administrator caller may not edit a role they
+// hold nor add a permission they do not hold themselves (removals are fine).
+func (s *Service) SetPermissions(ctx context.Context, caller, roleID uuid.UUID, keys []string) (Role, error) {
 	set := map[string]bool{}
 	for _, k := range keys {
 		if !Valid(k) {
@@ -104,6 +108,9 @@ func (s *Service) SetPermissions(ctx context.Context, roleID uuid.UUID, keys []s
 		if err != nil {
 			return fmt.Errorf("rbac: list permissions: %w", err)
 		}
+		if err := authorizePermissionChange(ctx, q, caller, roleID, before, uniq); err != nil {
+			return err
+		}
 		if err := q.DeleteRolePermissions(ctx, roleID); err != nil {
 			return fmt.Errorf("rbac: delete permissions: %w", err)
 		}
@@ -120,4 +127,39 @@ func (s *Service) SetPermissions(ctx context.Context, roleID uuid.UUID, keys []s
 		})
 	})
 	return out, err
+}
+
+func authorizePermissionChange(ctx context.Context, q *dbq.Queries, caller, roleID uuid.UUID, before, after []string) error {
+	isAdmin, err := q.UserHasAdminRole(ctx, caller)
+	if err != nil {
+		return fmt.Errorf("rbac: caller check: %w", err)
+	}
+	if isAdmin {
+		return nil
+	}
+	holds, err := q.UserHoldsRole(ctx, dbq.UserHoldsRoleParams{UserID: caller, RoleID: roleID})
+	if err != nil {
+		return fmt.Errorf("rbac: caller roles: %w", err)
+	}
+	if holds {
+		return ErrInsufficientPrivilege
+	}
+	own, err := q.UserPermissionKeys(ctx, caller)
+	if err != nil {
+		return fmt.Errorf("rbac: caller permissions: %w", err)
+	}
+	have := map[string]bool{}
+	for _, k := range own {
+		have[k] = true
+	}
+	had := map[string]bool{}
+	for _, k := range before {
+		had[k] = true
+	}
+	for _, k := range after {
+		if !had[k] && !have[k] {
+			return ErrInsufficientPrivilege
+		}
+	}
+	return nil
 }

@@ -17,10 +17,10 @@ import (
 // (which imports auth, which imports users) cannot be imported; a test keeps
 // them in sync with the catalog.
 const (
-	permVer        = "sistema.usuarios.ver"
-	permCrear      = "sistema.usuarios.crear"
-	permEditar     = "sistema.usuarios.editar"
-	permDesactivar = "sistema.usuarios.desactivar"
+	PermVer        = "sistema.usuarios.ver"
+	PermCrear      = "sistema.usuarios.crear"
+	PermEditar     = "sistema.usuarios.editar"
+	PermDesactivar = "sistema.usuarios.desactivar"
 )
 
 const maxBody = 16 << 10
@@ -44,6 +44,8 @@ type HandlerDeps struct {
 	// Can reports whether the current request's user holds perm (nil sede
 	// scope). It is used for PATCH, whose permission depends on the body.
 	Can func(r *http.Request, perm string) (bool, error)
+	// Caller returns the authenticated user's id.
+	Caller func(r *http.Request) (uuid.UUID, bool)
 }
 
 // Handler serves the /api/v1/users routes.
@@ -55,15 +57,16 @@ func NewHandler(d HandlerDeps) *Handler { return &Handler{d: d} }
 // Register mounts the user routes. guard builds the protection chain
 // (authentication, MFA gate, permission) for a permission key.
 func (h *Handler) Register(mux *http.ServeMux, guard func(perm string) func(http.Handler) http.Handler) {
-	mux.Handle("GET /api/v1/users", guard(permVer)(http.HandlerFunc(h.list)))
-	mux.Handle("POST /api/v1/users", guard(permCrear)(http.HandlerFunc(h.create)))
-	mux.Handle("GET /api/v1/users/{id}", guard(permVer)(http.HandlerFunc(h.get)))
-	// PATCH needs sistema.usuarios.editar at least; changing "active" also
-	// needs sistema.usuarios.desactivar, checked in the handler.
-	mux.Handle("PATCH /api/v1/users/{id}", guard(permEditar)(http.HandlerFunc(h.patch)))
-	mux.Handle("POST /api/v1/users/{id}/roles", guard(permEditar)(http.HandlerFunc(h.setRoles)))
+	mux.Handle("GET /api/v1/users", guard(PermVer)(http.HandlerFunc(h.list)))
+	mux.Handle("POST /api/v1/users", guard(PermCrear)(http.HandlerFunc(h.create)))
+	mux.Handle("GET /api/v1/users/{id}", guard(PermVer)(http.HandlerFunc(h.get)))
+	// PATCH: profile fields need editar, "active" needs desactivar (both when
+	// both are sent); the handler enforces that per field. The empty
+	// permission means authentication and the MFA gate only.
+	mux.Handle("PATCH /api/v1/users/{id}", guard("")(http.HandlerFunc(h.patch)))
+	mux.Handle("POST /api/v1/users/{id}/roles", guard(PermEditar)(http.HandlerFunc(h.setRoles)))
 	if h.d.MFA != nil {
-		mux.Handle("POST /api/v1/users/{id}/reset-mfa", guard(permEditar)(http.HandlerFunc(h.resetMFA)))
+		mux.Handle("POST /api/v1/users/{id}/reset-mfa", guard(PermEditar)(http.HandlerFunc(h.resetMFA)))
 	}
 }
 
@@ -160,8 +163,19 @@ func (h *Handler) patch(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	if in.Active != nil {
-		allowed, err := h.d.Can(r, permDesactivar)
+	profile := in.Email != nil || in.FullName != nil
+	if !profile && in.Active == nil {
+		httpx.WriteError(w, http.StatusBadRequest, "bad_request", "Solicitud inválida")
+		return
+	}
+	for _, need := range []struct {
+		when bool
+		perm string
+	}{{profile, PermEditar}, {in.Active != nil, PermDesactivar}} {
+		if !need.when {
+			continue
+		}
+		allowed, err := h.d.Can(r, need.perm)
 		if err != nil {
 			internal(w, r, err)
 			return
@@ -171,29 +185,13 @@ func (h *Handler) patch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	cur, err := h.d.Service.Get(r.Context(), id)
+	caller, _ := h.d.Caller(r)
+	_, changed, err := h.d.Service.Patch(r.Context(), &caller, id, PatchInput{Email: in.Email, FullName: in.FullName, Active: in.Active})
 	if h.fail(w, r, err) {
 		return
 	}
-	if in.Email != nil || in.FullName != nil {
-		email, name := cur.Email, cur.FullName
-		if in.Email != nil {
-			email = *in.Email
-		}
-		if in.FullName != nil {
-			name = *in.FullName
-		}
-		if _, err := h.d.Service.UpdateProfile(r.Context(), id, email, name); h.fail(w, r, err) {
-			return
-		}
-	}
-	if in.Active != nil && *in.Active != cur.Active {
-		if h.fail(w, r, h.d.Service.SetActive(r.Context(), id, *in.Active)) {
-			return
-		}
-		if !*in.Active && h.fail(w, r, h.d.Sessions.RevokeAllForUser(r.Context(), id)) {
-			return
-		}
+	if changed && h.fail(w, r, h.d.Sessions.RevokeAllForUser(context.WithoutCancel(r.Context()), id)) {
+		return
 	}
 	v, err := h.view(r.Context(), id)
 	if h.fail(w, r, err) {
@@ -229,10 +227,11 @@ func (h *Handler) setRoles(w http.ResponseWriter, r *http.Request) {
 		}
 		inputs[i] = AssignmentInput{RoleKey: a.RoleKey, RoleID: a.RoleID, SedeID: a.SedeID}
 	}
-	if h.fail(w, r, h.d.Service.SetRoles(r.Context(), id, inputs)) {
+	caller, _ := h.d.Caller(r)
+	if h.fail(w, r, h.d.Service.SetRolesBy(r.Context(), caller, id, inputs)) {
 		return
 	}
-	if h.fail(w, r, h.d.Sessions.RevokeAllForUser(r.Context(), id)) {
+	if h.fail(w, r, h.d.Sessions.RevokeAllForUser(context.WithoutCancel(r.Context()), id)) {
 		return
 	}
 	v, err := h.view(r.Context(), id)
@@ -250,11 +249,15 @@ func (h *Handler) resetMFA(w http.ResponseWriter, r *http.Request) {
 	if _, err := h.d.Service.Get(r.Context(), id); h.fail(w, r, err) {
 		return
 	}
+	caller, _ := h.d.Caller(r)
+	if h.fail(w, r, h.d.Service.AuthorizeTarget(r.Context(), caller, id)) {
+		return
+	}
 	// Disable audits auth.mfa_disabled with the acting administrator.
 	if h.fail(w, r, h.d.MFA.Disable(r.Context(), id)) {
 		return
 	}
-	if h.fail(w, r, h.d.Sessions.RevokeAllForUser(r.Context(), id)) {
+	if h.fail(w, r, h.d.Sessions.RevokeAllForUser(context.WithoutCancel(r.Context()), id)) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -271,6 +274,8 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) bool {
 		httpx.WriteError(w, http.StatusConflict, "email_taken", "Ya existe un usuario con ese correo")
 	case errors.Is(err, ErrLastAdmin):
 		httpx.WriteError(w, http.StatusConflict, "last_admin", "No se puede dejar el sistema sin un administrador activo")
+	case errors.Is(err, ErrInsufficientPrivilege):
+		httpx.WriteError(w, http.StatusForbidden, "insufficient_privilege", "No tiene privilegios suficientes para este cambio")
 	case errors.Is(err, ErrUnknownRole):
 		httpx.WriteError(w, http.StatusBadRequest, "unknown_role", "Rol desconocido")
 	case errors.Is(err, ErrInvalidInput):
@@ -284,6 +289,7 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) bool {
 func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil || dec.More() {
 		httpx.WriteError(w, http.StatusBadRequest, "bad_request", "Solicitud inválida")
 		return false

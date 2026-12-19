@@ -58,10 +58,25 @@ func (s *Service) RolesFor(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]
 	return out, nil
 }
 
+// AdminRoleKey is the role that holds every permission.
+const AdminRoleKey = "admin_sistema"
+
 // SetRoles replaces the user's whole set of role assignments in one
-// transaction. Leaving the last active administrator without admin_sistema
-// fails with ErrLastAdmin and changes nothing.
+// transaction (trusted: no privilege check). Leaving the last active
+// administrator without admin_sistema fails with ErrLastAdmin.
 func (s *Service) SetRoles(ctx context.Context, id uuid.UUID, in []AssignmentInput) error {
+	return s.setRoles(ctx, nil, id, in)
+}
+
+// SetRolesBy is SetRoles on behalf of caller, enforcing the escalation rules:
+// only administrators touch admin_sistema; other callers may not change their
+// own roles and may only assign or remove roles whose permissions they hold.
+// Violations fail with ErrInsufficientPrivilege.
+func (s *Service) SetRolesBy(ctx context.Context, caller, id uuid.UUID, in []AssignmentInput) error {
+	return s.setRoles(ctx, &caller, id, in)
+}
+
+func (s *Service) setRoles(ctx context.Context, caller *uuid.UUID, id uuid.UUID, in []AssignmentInput) error {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		q := dbq.New(tx)
 		if _, err := q.LockAdminCandidates(ctx, id); err != nil {
@@ -75,21 +90,29 @@ func (s *Service) SetRoles(ctx context.Context, id uuid.UUID, in []AssignmentInp
 		if err != nil {
 			return fmt.Errorf("users: admin check: %w", err)
 		}
-		if _, err := replaceRoles(ctx, tx, id, in); err != nil {
+		after, err := resolveRoles(ctx, q, in)
+		if err != nil {
+			return err
+		}
+		before, err := q.ListUserAssignments(ctx, id)
+		if err != nil {
+			return fmt.Errorf("users: list roles: %w", err)
+		}
+		if caller != nil {
+			if err := authorizeRoleChange(ctx, q, *caller, id, before, after); err != nil {
+				return err
+			}
+		}
+		if err := applyRoles(ctx, tx, id, before, after); err != nil {
 			return err
 		}
 		return guardLastAdmin(ctx, q, wasAdmin)
 	})
 }
 
-// replaceRoles swaps the assignments of userID inside tx and audits the
-// change. The caller holds the user's row lock.
-func replaceRoles(ctx context.Context, tx pgx.Tx, userID uuid.UUID, in []AssignmentInput) ([]Assignment, error) {
-	q := dbq.New(tx)
-	before, err := q.ListUserAssignments(ctx, userID)
-	if err != nil {
-		return nil, fmt.Errorf("users: list roles: %w", err)
-	}
+// resolveRoles resolves references to roles, drops duplicates and rejects a
+// sede scope on admin_sistema.
+func resolveRoles(ctx context.Context, q *dbq.Queries, in []AssignmentInput) ([]Assignment, error) {
 	type key struct {
 		role uuid.UUID
 		sede uuid.UUID
@@ -101,14 +124,19 @@ func replaceRoles(ctx context.Context, tx pgx.Tx, userID uuid.UUID, in []Assignm
 		var role dbq.GetRoleByIDRow
 		if a.RoleKey != "" {
 			r, err := q.GetRoleByKey(ctx, a.RoleKey)
-			role = dbq.GetRoleByIDRow(r)
 			if err != nil {
 				return nil, roleErr(err)
 			}
+			role = dbq.GetRoleByIDRow(r)
 		} else {
-			if role, err = q.GetRoleByID(ctx, a.RoleID); err != nil {
+			r, err := q.GetRoleByID(ctx, a.RoleID)
+			if err != nil {
 				return nil, roleErr(err)
 			}
+			role = r
+		}
+		if role.Key == AdminRoleKey && a.SedeID != nil {
+			return nil, invalid("el rol de administrador del sistema no admite alcance por sede")
 		}
 		k := key{role: role.ID, all: a.SedeID == nil}
 		if a.SedeID != nil {
@@ -120,12 +148,19 @@ func replaceRoles(ctx context.Context, tx pgx.Tx, userID uuid.UUID, in []Assignm
 		seen[k] = true
 		after = append(after, Assignment{RoleID: role.ID, RoleKey: role.Key, SedeID: a.SedeID})
 	}
+	return after, nil
+}
+
+// applyRoles swaps the assignments of userID inside tx and audits the
+// change. The caller holds the user's row lock.
+func applyRoles(ctx context.Context, tx pgx.Tx, userID uuid.UUID, before []dbq.ListUserAssignmentsRow, after []Assignment) error {
+	q := dbq.New(tx)
 	if err := q.DeleteUserRoles(ctx, userID); err != nil {
-		return nil, fmt.Errorf("users: delete roles: %w", err)
+		return fmt.Errorf("users: delete roles: %w", err)
 	}
 	for _, a := range after {
 		if err := q.InsertUserRole(ctx, dbq.InsertUserRoleParams{UserID: userID, RoleID: a.RoleID, SedeID: a.SedeID}); err != nil {
-			return nil, fmt.Errorf("users: insert role: %w", err)
+			return fmt.Errorf("users: insert role: %w", err)
 		}
 	}
 	sort.Slice(after, func(i, j int) bool { return after[i].RoleKey < after[j].RoleKey })
@@ -133,10 +168,9 @@ func replaceRoles(ctx context.Context, tx pgx.Tx, userID uuid.UUID, in []Assignm
 	for i, r := range before {
 		b[i] = Assignment{RoleID: r.RoleID, RoleKey: r.RoleKey, SedeID: r.SedeID}
 	}
-	err = audit.Record(ctx, tx, audit.Entry{
+	return audit.Record(ctx, tx, audit.Entry{
 		Action: "user.set_roles", Entity: "user", EntityID: userID.String(), Before: b, After: after,
 	})
-	return after, err
 }
 
 func roleErr(err error) error {
