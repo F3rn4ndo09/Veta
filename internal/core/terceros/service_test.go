@@ -59,6 +59,30 @@ func TestCreate_DuplicateAcrossFormats(t *testing.T) {
 	}
 }
 
+func TestCreate_NumberGarbageAndZeros(t *testing.T) {
+	svc := newSvc(t)
+	ctx := context.Background()
+	if _, err := svc.Create(ctx, juridica("800197268")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Create(ctx, juridica("0800197268")); !errors.Is(err, terceros.ErrDuplicate) {
+		t.Fatalf("leading zero duplicate: %v", err)
+	}
+	if _, err := svc.Create(ctx, juridica("N.I.T. 800.197.268-4")); !errors.Is(err, terceros.ErrDuplicate) {
+		t.Fatalf("labelled duplicate: %v", err)
+	}
+	for _, doc := range []string{"0", "000", "ABC123", "12abc34", "1e5", "CC 800197268"} {
+		if _, err := svc.Create(ctx, juridica(doc)); !isField(err, "doc_number") {
+			t.Errorf("%q: %v", doc, err)
+		}
+	}
+	p := natural("AB=1", "Bob", "Smith")
+	p.DocType = terceros.DocPasaporte
+	if _, err := svc.Create(ctx, p); !isField(err, "doc_number") {
+		t.Errorf("passport with '=': %v", err)
+	}
+}
+
 func TestCreate_DVMismatch(t *testing.T) {
 	svc := newSvc(t)
 	if _, err := svc.Create(context.Background(), juridica("800197268-5")); !errors.Is(err, terceros.ErrDVMismatch) {

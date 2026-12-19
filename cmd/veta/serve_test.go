@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/f3rn4ndo09/veta/internal/core/sedes"
 	"github.com/f3rn4ndo09/veta/internal/core/terceros"
 	"github.com/f3rn4ndo09/veta/internal/platform/config"
@@ -187,11 +189,30 @@ func TestBuildMux_TercerosExportNeedsPermission(t *testing.T) {
 		return rec.Code
 	}
 	asesor := login("asesor@supellex.co", "asesor_comercial")
+	if _, err := pool.Exec(ctx, `WITH r AS (INSERT INTO roles (key, name) VALUES ('viewer_terceros', 'Solo lectura terceros') RETURNING id)
+		INSERT INTO role_permissions (role_id, permission) SELECT id, 'core.terceros.ver' FROM r`); err != nil {
+		t.Fatal(err)
+	}
+	viewer := login("viewer@supellex.co", "viewer_terceros")
 	if got := get(asesor, "/api/v1/terceros/export.csv"); got != 403 {
 		t.Fatalf("export without core.terceros.exportar: %d, want 403", got)
 	}
 	if got := get(asesor, "/api/v1/terceros"); got != 200 {
 		t.Fatalf("search with core.terceros.ver: %d, want 200", got)
+	}
+	send := func(method, path, body string) int {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("Origin", "https://veta.test")
+		r.AddCookie(viewer)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec.Code
+	}
+	if got := send("POST", "/api/v1/terceros", `{}`); got != 403 {
+		t.Fatalf("POST with only core.terceros.ver: %d, want 403", got)
+	}
+	if got := send("PATCH", "/api/v1/terceros/"+uuid.NewString(), `{"active":false}`); got != 403 {
+		t.Fatalf("PATCH with only core.terceros.ver: %d, want 403", got)
 	}
 	if got := get(login("gerente@supellex.co", "gerencia"), "/api/v1/terceros/export.csv"); got != 200 {
 		t.Fatalf("export with core.terceros.exportar: %d, want 200", got)

@@ -36,6 +36,7 @@ CREATE TABLE terceros (
              ELSE btrim(regexp_replace(first_name || ' ' || middle_name || ' ' || last_name || ' ' || second_last_name, '\s+', ' ', 'g'))
         END) STORED,
     CONSTRAINT terceros_doc_key UNIQUE (doc_type, doc_number),
+    -- Keep in step with the DocType list in document.go (unverified vs DIAN).
     CONSTRAINT terceros_doc_type_valid CHECK (doc_type IN ('11','12','13','21','22','31','41','42','47','48','50')),
     CONSTRAINT terceros_person_type_valid CHECK (person_type IN ('natural','juridica')),
     CONSTRAINT terceros_dv_only_nit CHECK ((doc_type = '31') = (dv IS NOT NULL) AND (dv IS NULL OR dv BETWEEN 0 AND 9)),
@@ -48,4 +49,3 @@ CREATE INDEX terceros_doc_number_prefix ON terceros (doc_number text_pattern_ops
 
 -- +goose Down
 DROP TABLE terceros;
-DROP EXTENSION IF EXISTS pg_trgm;

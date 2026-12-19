@@ -48,7 +48,6 @@ const (
 	maxAddress = 200
 	maxPhone   = 30
 	maxEmail   = 254
-	maxAlnum   = 20
 
 	defaultLimit = 50
 	maxLimit     = 200
@@ -252,20 +251,15 @@ func document(t DocType, raw string, supplied *int) (number string, dv *int, err
 	if !t.Valid() {
 		return "", nil, bad("doc_type", "El tipo de documento no es válido")
 	}
-	var embedded *int
-	if t.Alphanumeric() {
-		number = NormalizeAlphanumeric(raw)
-		if len(number) > maxAlnum {
-			return "", nil, bad("doc_number", "El número de documento es demasiado largo")
-		}
-	} else {
-		number, embedded = SplitDV(raw)
-		if len(number) > maxDigits {
-			return "", nil, bad("doc_number", "El número de documento admite máximo 15 dígitos")
-		}
+	number, embedded, err := ParseNumber(t, raw)
+	if errors.Is(err, ErrNumberChars) {
+		return "", nil, bad("doc_number", "El número de documento solo admite dígitos")
 	}
-	if number == "" {
-		return "", nil, bad("doc_number", "El número de documento es obligatorio")
+	if err != nil {
+		return "", nil, bad("doc_number", "El número de documento no es válido")
+	}
+	if !t.Alphanumeric() && len(number) > maxDigits {
+		return "", nil, bad("doc_number", "El número de documento admite máximo 15 dígitos")
 	}
 	given := embedded
 	if supplied != nil {
@@ -283,7 +277,10 @@ func document(t DocType, raw string, supplied *int) (number string, dv *int, err
 		}
 		return number, nil, nil
 	}
-	c := ComputeDV(number)
+	c, err := ComputeDV(number)
+	if err != nil {
+		return "", nil, bad("doc_number", "El número de documento no es válido")
+	}
 	if given != nil && *given != c {
 		return "", nil, ErrDVMismatch
 	}
