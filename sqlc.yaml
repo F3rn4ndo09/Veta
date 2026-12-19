@@ -1,13 +1,21 @@
 version: "2"
-# sqlc rejects an empty `sql` list, so a minimal placeholder package keeps
-# `make sqlc` valid. Domain tasks append their own entries (queries file
-# next to the package, same schema directory) and this one may then go.
+# One entry per domain package; each keeps its queries.sql next to its code
+# and generates into its own dbq/ directory.
 sql:
   - engine: postgresql
     schema: internal/platform/db/migrations
-    queries: internal/platform/db/queries.sql
+    queries: internal/platform/audit/queries.sql
     gen:
       go:
         package: dbq
-        out: internal/platform/db/dbq
+        out: internal/platform/audit/dbq
         sql_package: pgx/v5
+        overrides:
+          - db_type: uuid
+            go_type: github.com/google/uuid.UUID
+          - db_type: uuid
+            nullable: true
+            go_type:
+              import: github.com/google/uuid
+              type: UUID
+              pointer: true
