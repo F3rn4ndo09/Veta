@@ -25,19 +25,20 @@ import (
 	"github.com/f3rn4ndo09/veta/internal/platform/httpx"
 	"github.com/f3rn4ndo09/veta/internal/platform/rbac"
 	"github.com/f3rn4ndo09/veta/internal/platform/users"
+	"github.com/f3rn4ndo09/veta/internal/web"
 )
 
 const shutdownGrace = 15 * time.Second
 
 // buildMux wires every route of the application. Each task registers its
-// own routes here.
+// own routes here; the SPA handler is mounted last, at "/".
 func buildMux(cfg config.Config, pool *pgxpool.Pool) http.Handler {
 	mux := http.NewServeMux()
 	us := users.NewService(pool)
 	sessions := auth.NewSessions(pool, cfg.SessionIdleTimeout, cfg.SessionAbsoluteTimeout, nil)
 	authn := auth.NewAuthenticator(pool, us, sessions, nil)
 	authz := rbac.NewAuthorizer(pool)
-	ah := auth.NewHandler(authn, sessions, us, auth.HandlerConfig{BaseURL: cfg.BaseURL, TrustedProxies: cfg.TrustedProxies, Access: authz})
+	ah := auth.NewHandler(authn, sessions, us, auth.HandlerConfig{BaseURL: cfg.BaseURL, TrustedProxies: cfg.TrustedProxies, Access: authz, RequiresMFA: authz.RequiresMFA})
 	ah.Register(mux)
 	// Chain of every protected non-auth route: authentication, then the MFA
 	// enrolment gate (any role of the user requiring 2FA), then the permission.
@@ -74,6 +75,9 @@ func buildMux(cfg config.Config, pool *pgxpool.Pool) http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	})
+	// The SPA catches every path no route above claims; unknown /api/ paths
+	// get a JSON 404 from it, never index.html.
+	mux.Handle("/", web.Handler())
 	// Origin check for every state-changing route, present and future.
 	return auth.CSRFGuard(cfg.BaseURL)(mux)
 }

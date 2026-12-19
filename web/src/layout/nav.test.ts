@@ -1,0 +1,42 @@
+import { describe, expect, it } from 'vitest'
+import { NAV, visibleNav } from './nav'
+
+const ALL = [
+  'sistema.usuarios.ver', 'sistema.usuarios.crear', 'sistema.usuarios.editar', 'sistema.usuarios.desactivar',
+  'sistema.roles.ver', 'sistema.roles.editar', 'sistema.auditoria.ver',
+  'core.sedes.ver', 'core.sedes.crear', 'core.sedes.editar',
+  'core.terceros.ver', 'core.terceros.crear', 'core.terceros.editar', 'core.terceros.exportar',
+]
+
+const labels = (groups: ReturnType<typeof visibleNav>) => groups.flatMap((g) => g.items.map((i) => i.label))
+
+describe('visibleNav', () => {
+  it('hides items without permission and empty groups', () => {
+    const groups = visibleNav(NAV, ['core.sedes.ver'])
+    // "Panel principal" needs no permission and always stays; besides it,
+    // exactly one permission-gated group remains, holding only "Sedes".
+    const gated = groups.filter((g) => g.items.some((i) => i.permission !== null))
+    expect(gated).toHaveLength(1)
+    expect(gated[0].items.map((i) => i.label)).toEqual(['Sedes'])
+    expect(labels(groups)).toEqual(['Panel principal', 'Sedes'])
+  })
+
+  it('never shows disabled future modules', () => {
+    const shown = labels(visibleNav(NAV, ALL))
+    expect(shown).not.toContain('Contabilidad')
+    expect(shown).not.toContain('Cotizaciones')
+    expect(shown).toEqual(['Panel principal', 'Terceros', 'Usuarios y roles', 'Bitácora', 'Sedes'])
+  })
+
+  it('declares the spec groups with future modules disabled', () => {
+    expect(NAV.map((g) => g.label)).toEqual(['', 'Comercial', 'Operación', 'Finanzas', 'Sistema', 'Configuración'])
+    const contab = NAV.flatMap((g) => g.items).find((i) => i.label === 'Contabilidad')
+    expect(contab?.enabled).toBe(false)
+  })
+
+  it('does not mutate the input', () => {
+    const before = JSON.stringify(NAV)
+    visibleNav(NAV, [])
+    expect(JSON.stringify(NAV)).toBe(before)
+  })
+})

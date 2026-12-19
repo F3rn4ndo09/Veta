@@ -1,4 +1,4 @@
-.PHONY: test lint sqlc web build run migrate
+.PHONY: test lint sqlc web web-test build run migrate
 
 test:
 	go test ./...
@@ -11,13 +11,19 @@ lint:
 sqlc:
 	go tool sqlc generate
 
+# The SPA is compiled into internal/web/dist and embedded in the binary.
+# `go test`/`go vet` do not need it: dist/.gitkeep keeps the embed valid and
+# the handler then serves a "make web" notice.
 web:
 	cd web && npm ci && npm run build
 
-build:
+web-test:
+	cd web && npm test
+
+build: web
 	go build -o bin/veta ./cmd/veta
 
-run:
+run: web
 	go run ./cmd/veta serve
 
 migrate:

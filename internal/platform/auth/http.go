@@ -146,6 +146,10 @@ type HandlerConfig struct {
 	TrustedProxies []*net.IPNet
 	// Access, when set, adds permissions and sede scope to /auth/me.
 	Access AccessProvider
+	// RequiresMFA, when set, adds mfa_enrollment_required to /auth/me: true
+	// when the user must enrol 2FA (a role demands it and it is not enabled),
+	// so the SPA can send them to enrolment right after login.
+	RequiresMFA func(ctx context.Context, userID uuid.UUID) (bool, error)
 }
 
 // Access is what the SPA needs to filter its menu: the user's permission
@@ -269,6 +273,17 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 		body["permissions"] = perms
 		body["sedes"] = sedes
 		body["all_sedes"] = acc.AllSedes
+	}
+	if h.cfg.RequiresMFA != nil {
+		need := false
+		if !u.TOTPEnabled {
+			var err error
+			if need, err = h.cfg.RequiresMFA(r.Context(), u.ID); err != nil {
+				internalError(w, r, err)
+				return
+			}
+		}
+		body["mfa_enrollment_required"] = need
 	}
 	writeJSON(w, http.StatusOK, body)
 }

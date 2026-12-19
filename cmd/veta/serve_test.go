@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/f3rn4ndo09/veta/internal/core/sedes"
 	"github.com/f3rn4ndo09/veta/internal/core/terceros"
@@ -87,7 +89,7 @@ func TestBuildMux_MFARoutesMounted(t *testing.T) {
 func TestBuildMux_AdminRoutesProtected(t *testing.T) {
 	pool := testdb.New(t)
 	h := buildMux(config.Config{BaseURL: "https://veta.test", EncryptionKey: []byte("0123456789abcdef0123456789abcdef")}, pool)
-	for _, route := range []string{"GET /api/v1/users", "GET /api/v1/roles", "GET /api/v1/audit", "GET /api/v1/sedes", "POST /api/v1/sedes", "GET /api/v1/sedes/x", "PATCH /api/v1/sedes/x", "GET /api/v1/terceros", "POST /api/v1/terceros", "GET /api/v1/terceros/x", "PATCH /api/v1/terceros/x", "GET /api/v1/terceros/export.csv", "POST /api/v1/users/x/reset-mfa"} {
+	for _, route := range []string{"GET /api/v1/users", "GET /api/v1/roles", "GET /api/v1/permissions", "GET /api/v1/audit", "GET /api/v1/sedes", "POST /api/v1/sedes", "GET /api/v1/sedes/x", "PATCH /api/v1/sedes/x", "GET /api/v1/terceros", "POST /api/v1/terceros", "GET /api/v1/terceros/x", "PATCH /api/v1/terceros/x", "GET /api/v1/terceros/export.csv", "POST /api/v1/users/x/reset-mfa"} {
 		method, path, _ := strings.Cut(route, " ")
 		r := httptest.NewRequest(method, path, nil)
 		r.Header.Set("Origin", "https://veta.test")
@@ -216,5 +218,138 @@ func TestBuildMux_TercerosExportNeedsPermission(t *testing.T) {
 	}
 	if got := get(login("gerente@supellex.co", "gerencia"), "/api/v1/terceros/export.csv"); got != 200 {
 		t.Fatalf("export with core.terceros.exportar: %d, want 200", got)
+	}
+}
+
+// loginAs creates a user with role (2FA marked enabled so MFA-requiring
+// roles pass the enrolment gate) and returns its session cookie.
+func loginAs(t *testing.T, h http.Handler, pool *pgxpool.Pool, email, role string) *http.Cookie {
+	t.Helper()
+	ctx := context.Background()
+	const pw = "Correct-horse-battery-9"
+	us := users.NewService(pool)
+	u, err := us.Create(ctx, users.CreateInput{Email: email, FullName: "Test", Password: pw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := us.SetRoles(ctx, u.ID, []users.AssignmentInput{{RoleKey: role}}); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	r := httptest.NewRequest("POST", "/api/v1/auth/login", strings.NewReader(`{"email":"`+email+`","password":"`+pw+`"}`))
+	r.Header.Set("Origin", "https://veta.test")
+	h.ServeHTTP(rec, r)
+	if rec.Code != 200 {
+		t.Fatalf("login %s: %d %s", email, rec.Code, rec.Body)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE users SET totp_enabled = true WHERE id = $1`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == "veta_session" {
+			return c
+		}
+	}
+	t.Fatal("no session cookie")
+	return nil
+}
+
+func TestBuildMux_PermissionsCatalog(t *testing.T) {
+	pool := testdb.New(t)
+	h := buildMux(config.Config{BaseURL: "https://veta.test", SessionIdleTimeout: 30 * time.Minute, SessionAbsoluteTimeout: 12 * time.Hour}, pool)
+	get := func(ck *http.Cookie) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", "/api/v1/permissions", nil)
+		if ck != nil {
+			r.AddCookie(ck)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec
+	}
+	if rec := get(nil); rec.Code != 401 {
+		t.Fatalf("without session: %d, want 401", rec.Code)
+	}
+	if rec := get(loginAs(t, h, pool, "asesor@supellex.co", "asesor_comercial")); rec.Code != 403 {
+		t.Fatalf("without sistema.roles.ver: %d, want 403", rec.Code)
+	}
+	rec := get(loginAs(t, h, pool, "gerente@supellex.co", "gerencia"))
+	if rec.Code != 200 {
+		t.Fatalf("with sistema.roles.ver: %d %s", rec.Code, rec.Body)
+	}
+	var body struct {
+		Items []struct{ Key, Module, Label string } `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Items) != len(rbac.All) {
+		t.Fatalf("got %d permissions, want %d", len(body.Items), len(rbac.All))
+	}
+	for i, d := range rbac.All {
+		if got := body.Items[i]; got.Key != d.Key || got.Module != d.Module || got.Label != d.Label {
+			t.Errorf("item %d = %+v, want %+v", i, got, d)
+		}
+	}
+}
+
+func TestBuildMux_ServesSPAAfterAPI(t *testing.T) {
+	pool := testdb.New(t)
+	h := buildMux(config.Config{BaseURL: "https://veta.test"}, pool)
+	for _, tc := range []struct {
+		path   string
+		status int
+		ctype  string
+	}{
+		{"/api/v1/nope", 404, "application/json"},
+		{"/api/v1/auth/me", 401, "application/json"}, // API routes still win over "/"
+		{"/healthz", 200, "application/json"},
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", tc.path, nil))
+		if rec.Code != tc.status || !strings.HasPrefix(rec.Header().Get("Content-Type"), tc.ctype) {
+			t.Errorf("%s: %d %q, want %d %s", tc.path, rec.Code, rec.Header().Get("Content-Type"), tc.status, tc.ctype)
+		}
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/usuarios", nil))
+	// 200 with a built SPA, 503 notice in a clone that never ran `make web`.
+	if (rec.Code != 200 && rec.Code != 503) || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") || rec.Header().Get("Content-Security-Policy") == "" {
+		t.Fatalf("/usuarios: %d %q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+}
+
+func TestBuildMux_MeReportsMFAEnrollmentRequired(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	h := buildMux(config.Config{BaseURL: "https://veta.test", SessionIdleTimeout: 30 * time.Minute, SessionAbsoluteTimeout: 12 * time.Hour}, pool)
+	me := func(ck *http.Cookie) bool {
+		r := httptest.NewRequest("GET", "/api/v1/auth/me", nil)
+		r.AddCookie(ck)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		var body struct {
+			Required *bool `json:"mfa_enrollment_required"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != 200 || body.Required == nil {
+			t.Fatalf("me: %d %s", rec.Code, rec.Body)
+		}
+		return *body.Required
+	}
+	admin := loginAs(t, h, pool, "admin@supellex.co", "admin_sistema") // loginAs enables 2FA
+	if me(admin) {
+		t.Fatal("enrolled admin: mfa_enrollment_required = true")
+	}
+	if _, err := pool.Exec(ctx, `UPDATE users SET totp_enabled = false WHERE email = 'admin@supellex.co'`); err != nil {
+		t.Fatal(err)
+	}
+	if !me(admin) {
+		t.Fatal("admin without 2FA: mfa_enrollment_required = false")
+	}
+	asesor := loginAs(t, h, pool, "asesor@supellex.co", "asesor_comercial")
+	if _, err := pool.Exec(ctx, `UPDATE users SET totp_enabled = false WHERE email = 'asesor@supellex.co'`); err != nil {
+		t.Fatal(err)
+	}
+	if me(asesor) {
+		t.Fatal("asesor (2FA optional): mfa_enrollment_required = true")
 	}
 }

@@ -1,0 +1,97 @@
+import { useEffect, type ReactNode } from 'react'
+import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-router'
+import { configureApi } from './api'
+import { LoginPage } from './auth/LoginPage'
+import { MfaEnrollPage, MfaVerifyPage } from './auth/MfaPage'
+import { SessionProvider, useSession } from './auth/session'
+import { AppShell } from './layout/AppShell'
+import { AuditPage } from './pages/AuditPage'
+import { Dashboard } from './pages/Dashboard'
+import { RolesPage } from './pages/RolesPage'
+import { SedesPage } from './pages/SedesPage'
+import { TercerosPage } from './pages/TercerosPage'
+import { UsersPage } from './pages/UsersPage'
+
+/** Paths where a 401 is expected and must not bounce the user to /login. */
+const PUBLIC_PATHS = ['/login', '/mfa']
+
+function ApiBridge() {
+  const navigate = useNavigate()
+  const { clear } = useSession()
+  useEffect(() => {
+    configureApi({
+      onUnauthenticated: () => {
+        if (PUBLIC_PATHS.includes(window.location.pathname)) return
+        clear()
+        navigate('/login', { replace: true })
+      },
+      onMfaEnrollment: () => navigate('/mfa/enroll', { replace: true }),
+    })
+  }, [navigate, clear])
+  return null
+}
+
+function Loading() {
+  return <p role="status" className="m-0 p-10 text-sm text-sub">Cargando…</p>
+}
+
+function RequireSession({ children, allowEnrollment = false }: { children: ReactNode; allowEnrollment?: boolean }) {
+  const { me } = useSession()
+  if (me === undefined) return <Loading />
+  if (me === null) return <Navigate to="/login" replace />
+  if (me.mfa_enrollment_required && !allowEnrollment) return <Navigate to="/mfa/enroll" replace />
+  return <>{children}</>
+}
+
+function RequirePermission({ permission, children }: { permission: string; children: ReactNode }) {
+  const { can } = useSession()
+  if (!can(permission)) {
+    return (
+      <section className="rounded-lg bg-white p-6">
+        <h1 className="m-0 font-serif text-2xl font-medium">Sin acceso</h1>
+        <p className="mt-2 mb-0 text-sm text-sub">No tiene permiso para ver esta sección. Si lo necesita, pídalo a un administrador del sistema.</p>
+      </section>
+    )
+  }
+  return <>{children}</>
+}
+
+function PublicOnly({ children }: { children: ReactNode }) {
+  const { me } = useSession()
+  if (me === undefined) return <Loading />
+  if (me) return <Navigate to="/" replace />
+  return <>{children}</>
+}
+
+function AppRoutes() {
+  const { refresh } = useSession()
+  return (
+    <>
+      <ApiBridge />
+      <Routes>
+        <Route path="/login" element={<PublicOnly><LoginPage onLoggedIn={refresh} /></PublicOnly>} />
+        <Route path="/mfa" element={<MfaVerifyPage onDone={refresh} />} />
+        <Route path="/mfa/enroll" element={<RequireSession allowEnrollment><MfaEnrollPage onDone={refresh} /></RequireSession>} />
+        <Route element={<RequireSession><AppShell /></RequireSession>}>
+          <Route index element={<Dashboard />} />
+          <Route path="usuarios" element={<RequirePermission permission="sistema.usuarios.ver"><UsersPage /></RequirePermission>} />
+          <Route path="roles" element={<RequirePermission permission="sistema.roles.ver"><RolesPage /></RequirePermission>} />
+          <Route path="sedes" element={<RequirePermission permission="core.sedes.ver"><SedesPage /></RequirePermission>} />
+          <Route path="terceros" element={<RequirePermission permission="core.terceros.ver"><TercerosPage /></RequirePermission>} />
+          <Route path="bitacora" element={<RequirePermission permission="sistema.auditoria.ver"><AuditPage /></RequirePermission>} />
+          <Route path="*" element={<section className="rounded-lg bg-white p-6"><h1 className="m-0 font-serif text-2xl font-medium">Página no encontrada</h1></section>} />
+        </Route>
+      </Routes>
+    </>
+  )
+}
+
+export function App() {
+  return (
+    <BrowserRouter>
+      <SessionProvider>
+        <AppRoutes />
+      </SessionProvider>
+    </BrowserRouter>
+  )
+}

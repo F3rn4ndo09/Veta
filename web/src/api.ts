@@ -1,0 +1,109 @@
+// Thin JSON client for /api/v1. Errors come back as ApiError carrying the
+// server's Spanish message. Session-level failures are routed through the
+// handlers installed with configureApi:
+//   401 invalid_code / invalid_credentials -> stay on the form (caller shows it)
+//   any other 401                          -> onUnauthenticated (to /login)
+//   403 mfa_enrollment_required            -> onMfaEnrollment (to /mfa/enroll)
+//   other 403 (forbidden, insufficient_privilege…) -> thrown for the page to show
+
+export class ApiError extends Error {
+  readonly status: number
+  readonly code: string
+  constructor(status: number, code: string, message: string) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+    this.code = code
+  }
+}
+
+interface Handlers {
+  onUnauthenticated: () => void
+  onMfaEnrollment: () => void
+}
+
+let handlers: Handlers = { onUnauthenticated: () => {}, onMfaEnrollment: () => {} }
+
+export function configureApi(h: Partial<Handlers>): void {
+  handlers = { ...handlers, ...h }
+}
+
+/** 401 codes that answer a form submission rather than end the session. */
+const FORM_401 = new Set(['invalid_code', 'invalid_credentials'])
+
+const GENERIC = 'Ocurrió un error inesperado. Intente de nuevo.'
+const NETWORK = 'No se pudo conectar con el servidor. Revise su conexión.'
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const init: RequestInit = { method, credentials: 'same-origin', headers: { Accept: 'application/json' } }
+  if (body !== undefined) {
+    init.headers = { ...init.headers, 'Content-Type': 'application/json' }
+    init.body = JSON.stringify(body)
+  }
+  let res: Response
+  try {
+    res = await fetch('/api/v1' + path, init)
+  } catch {
+    throw new ApiError(0, 'network', NETWORK)
+  }
+  if (res.status === 204) return undefined as T
+  let data: unknown = null
+  try {
+    data = await res.json()
+  } catch {
+    data = null
+  }
+  if (res.ok) return data as T
+
+  const detail = (data as { error?: { code?: string; message?: string } } | null)?.error
+  const err = new ApiError(res.status, detail?.code ?? 'unknown', detail?.message || GENERIC)
+  if (res.status === 401 && !FORM_401.has(err.code)) handlers.onUnauthenticated()
+  if (res.status === 403 && err.code === 'mfa_enrollment_required') handlers.onMfaEnrollment()
+  throw err
+}
+
+export const api = {
+  get: <T>(path: string) => request<T>('GET', path),
+  post: <T>(path: string, body?: unknown) => request<T>('POST', path, body ?? {}),
+  patch: <T>(path: string, body: unknown) => request<T>('PATCH', path, body),
+  put: <T>(path: string, body: unknown) => request<T>('PUT', path, body),
+}
+
+/** Builds a query string, skipping empty values. */
+export function query(params: Record<string, string | number | boolean | undefined | null>): string {
+  const q = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) {
+    if (v === undefined || v === null || v === '') continue
+    q.set(k, String(v))
+  }
+  const s = q.toString()
+  return s ? '?' + s : ''
+}
+
+/** The message to show for any thrown value. */
+export function errorMessage(e: unknown): string {
+  if (e instanceof ApiError) return e.message
+  return GENERIC
+}
+
+// ---- Shared API shapes -------------------------------------------------
+
+export interface User {
+  id: string
+  email: string
+  full_name: string
+  totp_enabled: boolean
+}
+
+export interface Me {
+  user: User
+  permissions: string[]
+  sedes: string[]
+  all_sedes: boolean
+  mfa_enrollment_required: boolean
+}
+
+export interface ListResponse<T> {
+  items: T[]
+  total?: number
+}

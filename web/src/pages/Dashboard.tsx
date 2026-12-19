@@ -1,0 +1,42 @@
+import { Link } from 'react-router'
+import { useSession } from '../auth/session'
+import { PageHeader } from '../components/ui'
+import { NAV, visibleNav } from '../layout/nav'
+
+/** Phase 0: greeting, date and permission-based quick access. No metrics. */
+export function Dashboard() {
+  const { me } = useSession()
+  if (!me) return null
+  const today = new Intl.DateTimeFormat('es-CO', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date())
+  const firstName = me.user.full_name.trim().split(/\s+/)[0] ?? ''
+  const shortcuts = visibleNav(NAV, me.permissions)
+    .flatMap((g) => g.items)
+    .filter((i) => i.path !== '/')
+
+  return (
+    <>
+      <PageHeader eyebrow={today} title="Panel principal" />
+      <p className="m-0 -mt-3 text-base text-sub">Hola, {firstName}.</p>
+      {shortcuts.length > 0 ? (
+        <section aria-labelledby="accesos" className="flex flex-col gap-4">
+          <h2 id="accesos" className="m-0 font-serif text-[22px] font-medium">Accesos rápidos</h2>
+          <ul className="m-0 grid list-none grid-cols-1 gap-4 p-0 sm:grid-cols-2 xl:grid-cols-4">
+            {shortcuts.map((i) => (
+              <li key={i.path}>
+                <Link to={i.path} className="flex h-full min-h-28 flex-col gap-2 rounded-lg bg-white p-5 text-ink no-underline hover:text-ink hover:ring-2 hover:ring-brand-50">
+                  <span className="font-serif text-xl text-dark">{i.label}</span>
+                  {i.description && <span className="text-[13px] text-sub">{i.description}</span>}
+                  <span className="mt-auto text-xs text-brand">Abrir →</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : (
+        <section className="rounded-lg bg-white p-6 text-sm text-sub">
+          Su usuario aún no tiene módulos asignados. Pida a un administrador del sistema que le asigne un rol.
+        </section>
+      )}
+    </>
+  )
+}

@@ -14,7 +14,7 @@ import (
 
 const maxBody = 64 << 10
 
-// Handler serves the /api/v1/roles routes.
+// Handler serves the /api/v1/roles routes and the permission catalog.
 type Handler struct{ svc *Service }
 
 // NewHandler returns the roles HTTP handler.
@@ -25,6 +25,23 @@ func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
 func (h *Handler) Register(mux *http.ServeMux, guard func(perm string) func(http.Handler) http.Handler) {
 	mux.Handle("GET /api/v1/roles", guard(string(RolesVer))(http.HandlerFunc(h.list)))
 	mux.Handle("PUT /api/v1/roles/{id}/permissions", guard(string(RolesEditar))(http.HandlerFunc(h.setPermissions)))
+	mux.Handle("GET /api/v1/permissions", guard(string(RolesVer))(http.HandlerFunc(h.catalog)))
+}
+
+type permissionDTO struct {
+	Key    string `json:"key"`
+	Module string `json:"module"`
+	Label  string `json:"label"`
+}
+
+// catalog lists every permission of the catalog, in catalog order, so the
+// role editor can offer them.
+func (h *Handler) catalog(w http.ResponseWriter, _ *http.Request) {
+	items := make([]permissionDTO, len(All))
+	for i, d := range All {
+		items[i] = permissionDTO(d)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
