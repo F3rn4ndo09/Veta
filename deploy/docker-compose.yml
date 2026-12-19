@@ -5,7 +5,8 @@
 #   docker compose up -d
 #
 # Variables come from deploy/.env (see .env.example). The db port is never
-# published; Caddy publishes 443 only on VETA_BIND_IP.
+# published; Caddy publishes 443 only on the VM's LAN IP (VETA_BIND_IP_LAN)
+# and its Tailscale IP (VETA_BIND_IP_TS), never on 0.0.0.0.
 name: veta
 
 x-veta-image: &veta-image
@@ -82,8 +83,11 @@ services:
     environment:
       VETA_HOSTNAME: ${VETA_HOSTNAME:?set VETA_HOSTNAME in .env}
     ports:
-      # Never 0.0.0.0, never port-forwarded from the internet.
-      - "${VETA_BIND_IP:?set VETA_BIND_IP in .env}:443:443"
+      # Never 0.0.0.0, never port-forwarded from the internet. LAN and
+      # Tailscale. An empty VETA_BIND_IP_LAN means Tailscale only: 443 is
+      # then published on the VM's loopback instead of the LAN.
+      - "${VETA_BIND_IP_LAN:-127.0.0.1}:443:443"
+      - "${VETA_BIND_IP_TS:?set VETA_BIND_IP_TS in .env}:443:443"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data

@@ -42,7 +42,8 @@ VETA_DB_IMAGE=veta-smoke-db
 VETA_DB_PASSWORD=$(od -An -tx1 -N24 /dev/urandom | tr -d ' \n')
 VETA_ENCRYPTION_KEY=$(head -c 32 /dev/urandom | base64)
 VETA_HOSTNAME=localhost
-VETA_BIND_IP=127.0.0.1
+VETA_BIND_IP_LAN=127.0.0.1
+VETA_BIND_IP_TS=127.0.0.2
 VETA_EDGE_SUBNET=172.30.251.0/28
 VETA_CADDY_IP=$caddy_ip
 ENV
@@ -102,6 +103,10 @@ until body=$(curl_caddy -f https://localhost/healthz 2>/dev/null) && [ "$body" =
 	sleep 2
 done
 echo "$body"
+# The second published address stands in for the Tailscale IP.
+body=$(curl_caddy -f --resolve localhost:443:127.0.0.2 https://localhost/healthz) ||
+	die "healthz not reachable on VETA_BIND_IP_TS (127.0.0.2)"
+[ "$body" = '{"status":"ok"}' ] || die "healthz on VETA_BIND_IP_TS answered $body"
 curl_caddy -f https://localhost/ | grep -q '<div id="root">' || die "the SPA is not served at /"
 
 log "client IP behind Caddy"

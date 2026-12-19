@@ -18,9 +18,18 @@ die() {
 	exit 1
 }
 
-# env_value NAME prints NAME's value from the env file (last assignment wins).
+# env_value NAME prints NAME's value from the env file (last assignment
+# wins, surrounding quotes removed).
 env_value() {
-	sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1
+	sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1 | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/"
+}
+
+# check_bind_ip NAME VALUE rejects addresses that would publish 443 beyond
+# the LAN/Tailscale interfaces.
+check_bind_ip() {
+	case "$2" in
+	0.0.0.0 | "::" | "[::]" | "*") die "$1 must be one interface IP of the VM, not $2" ;;
+	esac
 }
 
 # preflight checks the tools and settings every script needs.
@@ -28,12 +37,20 @@ preflight() {
 	command -v docker >/dev/null 2>&1 || die "docker is not installed"
 	docker compose version >/dev/null 2>&1 || die "the docker compose plugin (v2) is not installed"
 	[ -f "$ENV_FILE" ] || die "env file not found: $ENV_FILE (copy deploy/.env.example)"
-	local bind_ip
-	bind_ip=$(env_value VETA_BIND_IP)
-	case "$bind_ip" in
-	"" | CHANGE_ME) die "VETA_BIND_IP is not set in $ENV_FILE" ;;
-	0.0.0.0 | "::") die "VETA_BIND_IP must be the LAN or Tailscale IP, not $bind_ip" ;;
-	esac
+	if grep -n '=CHANGE_ME$' "$ENV_FILE" >&2; then
+		die "placeholders left in $ENV_FILE (lines above)"
+	fi
+	local lan ts
+	lan=$(env_value VETA_BIND_IP_LAN)
+	ts=$(env_value VETA_BIND_IP_TS)
+	# Caddy publishes 443 on the Tailscale IP (required) and on the LAN IP
+	# (empty: Tailscale only).
+	[ -n "$ts" ] || die "VETA_BIND_IP_TS is not set in $ENV_FILE (tailscale ip -4)"
+	check_bind_ip VETA_BIND_IP_TS "$ts"
+	if [ -n "$lan" ]; then
+		check_bind_ip VETA_BIND_IP_LAN "$lan"
+		[ "$lan" != "$ts" ] || die "VETA_BIND_IP_LAN and VETA_BIND_IP_TS must differ"
+	fi
 }
 
 compose() {
