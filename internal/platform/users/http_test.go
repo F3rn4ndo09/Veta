@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/f3rn4ndo09/veta/internal/core/sedes"
 	"github.com/f3rn4ndo09/veta/internal/platform/audit"
 	"github.com/f3rn4ndo09/veta/internal/platform/auth"
 	"github.com/f3rn4ndo09/veta/internal/platform/crypto"
@@ -527,10 +528,10 @@ func TestLastAdminGuard(t *testing.T) {
 		t.Fatalf("now the last admin again: %d", rec.Code)
 	}
 	// admin_sistema cannot be scoped to a sede.
-	if err := s.us.SetRoles(context.Background(), other.ID, []users.AssignmentInput{{RoleKey: "admin_sistema", SedeID: ptr(uuid.New())}}); !errors.Is(err, users.ErrInvalidInput) {
+	if err := s.us.SetRoles(context.Background(), other.ID, []users.AssignmentInput{{RoleKey: "admin_sistema", SedeID: ptr(testdb.SedeID(t, s.pool, "BAQ"))}}); !errors.Is(err, users.ErrInvalidInput) {
 		t.Fatalf("sede-scoped admin_sistema: %v", err)
 	}
-	if rec := s.do("POST", "/api/v1/users/"+other.ID.String()+"/roles", `{"roles":[{"role_key":"admin_sistema","sede_id":"`+uuid.NewString()+`"}]}`, ock); rec.Code != 400 {
+	if rec := s.do("POST", "/api/v1/users/"+other.ID.String()+"/roles", `{"roles":[{"role_key":"admin_sistema","sede_id":"`+testdb.SedeID(t, s.pool, "BAQ").String()+`"}]}`, ock); rec.Code != 400 {
 		t.Fatalf("sede-scoped admin_sistema over HTTP: %d %s", rec.Code, rec.Body)
 	}
 }
@@ -698,5 +699,57 @@ func TestSetRoles_UnknownSede(t *testing.T) {
 	}
 	if rs, _ := s.us.Roles(context.Background(), target.ID); len(rs) != 0 {
 		t.Fatalf("assignments written: %+v", rs)
+	}
+}
+
+func TestSetRoles_InactiveSede(t *testing.T) {
+	s := newStack(t)
+	ack := s.login(s.user("admin_sistema"))
+	target := s.user()
+	baq := testdb.SedeID(t, s.pool, "BAQ")
+	if _, err := s.pool.Exec(context.Background(), `UPDATE sedes SET active = false WHERE id = $1`, baq); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"roles":[{"role_key":"compras","sede_id":"` + baq.String() + `"}]}`
+	rec := s.do("POST", "/api/v1/users/"+target.ID.String()+"/roles", body, ack)
+	if rec.Code != 400 || code(t, rec) != "invalid_request" {
+		t.Fatalf("inactive sede over HTTP: %d %s", rec.Code, rec.Body)
+	}
+	if err := s.us.SetRoles(context.Background(), target.ID, []users.AssignmentInput{{RoleKey: "compras", SedeID: &baq}}); !errors.Is(err, users.ErrInvalidInput) {
+		t.Fatalf("inactive sede in service: %v", err)
+	}
+}
+
+func TestMe_DropsInactiveSede(t *testing.T) {
+	s := newStack(t)
+	u := s.user()
+	baq := testdb.SedeID(t, s.pool, "BAQ")
+	if err := s.us.SetRoles(context.Background(), u.ID, []users.AssignmentInput{{RoleKey: "asesor_comercial", SedeID: &baq}}); err != nil {
+		t.Fatal(err)
+	}
+	ck := s.login(u)
+	me := func() (perms, sedes []string) {
+		rec := s.do("GET", "/api/v1/auth/me", "", ck)
+		var b struct {
+			Permissions []string `json:"permissions"`
+			Sedes       []string `json:"sedes"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &b); err != nil || rec.Code != 200 {
+			t.Fatalf("me: %d %s", rec.Code, rec.Body)
+		}
+		return b.Permissions, b.Sedes
+	}
+	if p, sd := me(); len(sd) != 1 || len(p) == 0 {
+		t.Fatalf("before: %v %v", p, sd)
+	}
+	off := false
+	if _, err := sedes.NewService(s.pool).Update(context.Background(), baq, sedes.UpdateInput{Active: &off}); err != nil {
+		t.Fatal(err)
+	}
+	if p, sd := me(); len(sd) != 0 || len(p) != 0 {
+		t.Fatalf("after deactivating BAQ: perms=%v sedes=%v", p, sd)
+	}
+	if rec := s.do("GET", "/api/v1/probe/terceros", "", ck); rec.Code != 403 {
+		t.Fatalf("scoped access must be revoked: %d", rec.Code)
 	}
 }

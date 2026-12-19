@@ -99,10 +99,12 @@ SELECT DISTINCT rp.permission, ur.sede_id
 FROM users u
 JOIN user_roles ur ON ur.user_id = u.id
 JOIN role_permissions rp ON rp.role_id = ur.role_id
-WHERE u.id = $1 AND u.active;
+WHERE u.id = $1 AND u.active
+  AND (ur.sede_id IS NULL OR EXISTS (SELECT 1 FROM sedes se WHERE se.id = ur.sede_id AND se.active));
 
 -- name: TargetPermissionScopes :many
--- Same pairs for a target, whether or not it is active.
+-- Same pairs for a target, whether or not it is active. Inactive-sede pairs
+-- still count as held (conservative: reactivating the sede restores them).
 SELECT DISTINCT rp.permission, ur.sede_id
 FROM user_roles ur
 JOIN role_permissions rp ON rp.role_id = ur.role_id
@@ -112,4 +114,5 @@ WHERE ur.user_id = $1;
 SELECT permission FROM role_permissions WHERE role_id = $1;
 
 -- name: SedeExists :one
-SELECT EXISTS (SELECT 1 FROM sedes WHERE id = $1);
+-- True only for an existing, active sede: inactive sedes take no assignments.
+SELECT EXISTS (SELECT 1 FROM sedes WHERE id = $1 AND active);

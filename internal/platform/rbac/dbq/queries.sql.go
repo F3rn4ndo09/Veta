@@ -19,6 +19,7 @@ SELECT EXISTS (
     JOIN roles r ON r.id = ur.role_id
     WHERE u.id = $1 AND u.active
       AND ($2::uuid IS NULL OR ur.sede_id IS NULL OR ur.sede_id = $2::uuid)
+      AND (ur.sede_id IS NULL OR EXISTS (SELECT 1 FROM sedes se WHERE se.id = ur.sede_id AND se.active))
       AND ((r.key = 'admin_sistema' AND $3::boolean)
            OR EXISTS (SELECT 1 FROM role_permissions rp
                       WHERE rp.role_id = r.id AND rp.permission = $4::text))
@@ -32,6 +33,8 @@ type CanUserParams struct {
 	Permission string
 }
 
+// Sede-scoped assignments of an inactive sede grant nothing (deactivating a
+// sede revokes the access scoped to it); global assignments are unaffected.
 // Active users only. sede NULL: any assignment counts; otherwise assignments
 // that are global (sede_id NULL) or for exactly that sede. admin_sistema holds
 // every catalog permission (@in_catalog).
@@ -249,6 +252,7 @@ FROM users u
 JOIN user_roles ur ON ur.user_id = u.id
 JOIN role_permissions rp ON rp.role_id = ur.role_id
 WHERE u.id = $1 AND u.active
+  AND (ur.sede_id IS NULL OR EXISTS (SELECT 1 FROM sedes se WHERE se.id = ur.sede_id AND se.active))
 ORDER BY rp.permission
 `
 
@@ -293,8 +297,10 @@ SELECT ur.sede_id
 FROM users u
 JOIN user_roles ur ON ur.user_id = u.id
 WHERE u.id = $1 AND u.active
+  AND (ur.sede_id IS NULL OR EXISTS (SELECT 1 FROM sedes se WHERE se.id = ur.sede_id AND se.active))
 `
 
+// Inactive sedes are not listed.
 func (q *Queries) UserSedeScopes(ctx context.Context, id uuid.UUID) ([]*uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, userSedeScopes, id)
 	if err != nil {

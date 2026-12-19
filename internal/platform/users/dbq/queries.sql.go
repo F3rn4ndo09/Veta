@@ -17,6 +17,7 @@ FROM users u
 JOIN user_roles ur ON ur.user_id = u.id
 JOIN role_permissions rp ON rp.role_id = ur.role_id
 WHERE u.id = $1 AND u.active
+  AND (ur.sede_id IS NULL OR EXISTS (SELECT 1 FROM sedes se WHERE se.id = ur.sede_id AND se.active))
 `
 
 type CallerPermissionScopesRow struct {
@@ -442,9 +443,10 @@ func (q *Queries) LockAdminCandidates(ctx context.Context, id uuid.UUID) ([]uuid
 }
 
 const sedeExists = `-- name: SedeExists :one
-SELECT EXISTS (SELECT 1 FROM sedes WHERE id = $1)
+SELECT EXISTS (SELECT 1 FROM sedes WHERE id = $1 AND active)
 `
 
+// True only for an existing, active sede: inactive sedes take no assignments.
 func (q *Queries) SedeExists(ctx context.Context, id uuid.UUID) (bool, error) {
 	row := q.db.QueryRow(ctx, sedeExists, id)
 	var exists bool
@@ -525,7 +527,8 @@ type TargetPermissionScopesRow struct {
 	SedeID     *uuid.UUID
 }
 
-// Same pairs for a target, whether or not it is active.
+// Same pairs for a target, whether or not it is active. Inactive-sede pairs
+// still count as held (conservative: reactivating the sede restores them).
 func (q *Queries) TargetPermissionScopes(ctx context.Context, userID uuid.UUID) ([]TargetPermissionScopesRow, error) {
 	rows, err := q.db.Query(ctx, targetPermissionScopes, userID)
 	if err != nil {

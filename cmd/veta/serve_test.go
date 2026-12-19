@@ -1,14 +1,18 @@
 package main
 
 import (
+	"context"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/f3rn4ndo09/veta/internal/core/sedes"
 	"github.com/f3rn4ndo09/veta/internal/platform/config"
 	"github.com/f3rn4ndo09/veta/internal/platform/db/testdb"
 	"github.com/f3rn4ndo09/veta/internal/platform/rbac"
+	"github.com/f3rn4ndo09/veta/internal/platform/users"
 )
 
 func TestSedePermissionKeysMatchCatalog(t *testing.T) {
@@ -78,5 +82,55 @@ func TestBuildMux_AdminRoutesProtected(t *testing.T) {
 		if rec.Code != 401 { // mounted (not 404/405) and behind authentication
 			t.Errorf("%s: got %d, want 401", route, rec.Code)
 		}
+	}
+}
+
+func TestBuildMux_SedesCreateNeedsPermission(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	us := users.NewService(pool)
+	h := buildMux(config.Config{BaseURL: "https://veta.test", SessionIdleTimeout: 30 * time.Minute, SessionAbsoluteTimeout: 12 * time.Hour}, pool)
+	const pw = "Correct-horse-battery-9"
+	login := func(email, role string) *http.Cookie {
+		u, err := us.Create(ctx, users.CreateInput{Email: email, FullName: "Test", Password: pw})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := us.SetRoles(ctx, u.ID, []users.AssignmentInput{{RoleKey: role}}); err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "/api/v1/auth/login", strings.NewReader(`{"email":"`+email+`","password":"`+pw+`"}`))
+		r.Header.Set("Origin", "https://veta.test")
+		h.ServeHTTP(rec, r)
+		if rec.Code != 200 {
+			t.Fatalf("login %s: %d %s", email, rec.Code, rec.Body)
+		}
+		// Enrol after logging in (as a user who completed 2FA setup), so that
+		// 2FA-requiring roles pass the MFA enrolment gate.
+		if _, err := pool.Exec(ctx, `UPDATE users SET totp_enabled = true WHERE id = $1`, u.ID); err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range rec.Result().Cookies() {
+			if c.Name == "veta_session" {
+				return c
+			}
+		}
+		t.Fatal("no session cookie")
+		return nil
+	}
+	post := func(ck *http.Cookie, code string) int {
+		r := httptest.NewRequest("POST", "/api/v1/sedes", strings.NewReader(`{"code":"`+code+`","name":"Medellín","municipio_dane":"05001","address":"Carrera 43A # 1-50"}`))
+		r.Header.Set("Origin", "https://veta.test")
+		r.AddCookie(ck)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec.Code
+	}
+	if got := post(login("asesor@supellex.co", "asesor_comercial"), "MDE"); got != 403 {
+		t.Fatalf("without core.sedes.crear: %d, want 403", got)
+	}
+	if got := post(login("admin@supellex.co", "admin_sistema"), "MDE"); got != 201 {
+		t.Fatalf("with core.sedes.crear: %d, want 201", got)
 	}
 }

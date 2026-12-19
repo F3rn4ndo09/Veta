@@ -20,6 +20,8 @@ DELETE FROM role_permissions WHERE role_id = $1;
 INSERT INTO role_permissions (role_id, permission) VALUES ($1, $2);
 
 -- name: CanUser :one
+-- Sede-scoped assignments of an inactive sede grant nothing (deactivating a
+-- sede revokes the access scoped to it); global assignments are unaffected.
 -- Active users only. sede NULL: any assignment counts; otherwise assignments
 -- that are global (sede_id NULL) or for exactly that sede. admin_sistema holds
 -- every catalog permission (@in_catalog).
@@ -30,6 +32,7 @@ SELECT EXISTS (
     JOIN roles r ON r.id = ur.role_id
     WHERE u.id = sqlc.arg('user_id') AND u.active
       AND (sqlc.narg('sede_id')::uuid IS NULL OR ur.sede_id IS NULL OR ur.sede_id = sqlc.narg('sede_id')::uuid)
+      AND (ur.sede_id IS NULL OR EXISTS (SELECT 1 FROM sedes se WHERE se.id = ur.sede_id AND se.active))
       AND ((r.key = 'admin_sistema' AND sqlc.arg('in_catalog')::boolean)
            OR EXISTS (SELECT 1 FROM role_permissions rp
                       WHERE rp.role_id = r.id AND rp.permission = sqlc.arg('permission')::text))
@@ -49,13 +52,16 @@ FROM users u
 JOIN user_roles ur ON ur.user_id = u.id
 JOIN role_permissions rp ON rp.role_id = ur.role_id
 WHERE u.id = $1 AND u.active
+  AND (ur.sede_id IS NULL OR EXISTS (SELECT 1 FROM sedes se WHERE se.id = ur.sede_id AND se.active))
 ORDER BY rp.permission;
 
 -- name: UserSedeScopes :many
+-- Inactive sedes are not listed.
 SELECT ur.sede_id
 FROM users u
 JOIN user_roles ur ON ur.user_id = u.id
-WHERE u.id = $1 AND u.active;
+WHERE u.id = $1 AND u.active
+  AND (ur.sede_id IS NULL OR EXISTS (SELECT 1 FROM sedes se WHERE se.id = ur.sede_id AND se.active));
 
 -- name: UserRequiresMFA :one
 SELECT EXISTS (

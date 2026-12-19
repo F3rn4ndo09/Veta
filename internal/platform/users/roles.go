@@ -144,7 +144,7 @@ func resolveRoles(ctx context.Context, q *dbq.Queries, in []AssignmentInput) ([]
 				return nil, fmt.Errorf("users: check sede: %w", err)
 			}
 			if !ok {
-				return nil, invalid("la sede indicada no existe")
+				return nil, invalid("la sede indicada no existe o está inactiva")
 			}
 		}
 		k := key{role: role.ID, all: a.SedeID == nil}

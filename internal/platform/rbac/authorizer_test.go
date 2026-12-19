@@ -100,3 +100,38 @@ func TestAccess_PermissionsAndSedes(t *testing.T) {
 		}
 	}
 }
+
+// Deactivating a sede revokes the access scoped to it; global assignments
+// are unaffected.
+func TestCan_InactiveSedeRevokesScopedAccess(t *testing.T) {
+	pool := testdb.New(t)
+	us := users.NewService(pool)
+	az := rbac.NewAuthorizer(pool)
+	ctx := context.Background()
+	baq := testdb.SedeID(t, pool, "BAQ")
+	scoped := newUser(t, us, "scoped@supellex.co", users.AssignmentInput{RoleKey: "asesor_comercial", SedeID: &baq})
+	global := newUser(t, us, "glob@supellex.co", users.AssignmentInput{RoleKey: "asesor_comercial"})
+	can := func(id uuid.UUID, sede *uuid.UUID) bool {
+		ok, err := az.Can(ctx, id, rbac.TercerosVer, sede)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	if !can(scoped.ID, &baq) || !can(scoped.ID, nil) {
+		t.Fatal("scoped user must see terceros in BAQ")
+	}
+	if _, err := pool.Exec(ctx, `UPDATE sedes SET active = false WHERE id = $1`, baq); err != nil {
+		t.Fatal(err)
+	}
+	if can(scoped.ID, &baq) || can(scoped.ID, nil) {
+		t.Error("inactive sede must revoke scoped access")
+	}
+	if !can(global.ID, &baq) || !can(global.ID, nil) {
+		t.Error("global assignment unaffected")
+	}
+	acc, err := az.Access(ctx, scoped.ID)
+	if err != nil || len(acc.Sedes) != 0 || len(acc.Permissions) != 0 {
+		t.Fatalf("access: %+v %v", acc, err)
+	}
+}
