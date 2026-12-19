@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/f3rn4ndo09/veta/internal/core/sedes"
+	"github.com/f3rn4ndo09/veta/internal/core/terceros"
 	"github.com/f3rn4ndo09/veta/internal/platform/config"
 	"github.com/f3rn4ndo09/veta/internal/platform/db/testdb"
 	"github.com/f3rn4ndo09/veta/internal/platform/rbac"
@@ -18,6 +19,17 @@ import (
 func TestSedePermissionKeysMatchCatalog(t *testing.T) {
 	for _, p := range []struct{ got, want string }{
 		{sedes.PermVer, string(rbac.SedesVer)}, {sedes.PermCrear, string(rbac.SedesCrear)}, {sedes.PermEditar, string(rbac.SedesEditar)},
+	} {
+		if p.got != p.want || !rbac.Valid(p.got) {
+			t.Errorf("%q vs catalog %q", p.got, p.want)
+		}
+	}
+}
+
+func TestTerceroPermissionKeysMatchCatalog(t *testing.T) {
+	for _, p := range []struct{ got, want string }{
+		{terceros.PermVer, string(rbac.TercerosVer)}, {terceros.PermCrear, string(rbac.TercerosCrear)},
+		{terceros.PermEditar, string(rbac.TercerosEditar)}, {terceros.PermExportar, string(rbac.TercerosExportar)},
 	} {
 		if p.got != p.want || !rbac.Valid(p.got) {
 			t.Errorf("%q vs catalog %q", p.got, p.want)
@@ -73,7 +85,7 @@ func TestBuildMux_MFARoutesMounted(t *testing.T) {
 func TestBuildMux_AdminRoutesProtected(t *testing.T) {
 	pool := testdb.New(t)
 	h := buildMux(config.Config{BaseURL: "https://veta.test", EncryptionKey: []byte("0123456789abcdef0123456789abcdef")}, pool)
-	for _, route := range []string{"GET /api/v1/users", "GET /api/v1/roles", "GET /api/v1/audit", "GET /api/v1/sedes", "POST /api/v1/sedes", "GET /api/v1/sedes/x", "PATCH /api/v1/sedes/x", "POST /api/v1/users/x/reset-mfa"} {
+	for _, route := range []string{"GET /api/v1/users", "GET /api/v1/roles", "GET /api/v1/audit", "GET /api/v1/sedes", "POST /api/v1/sedes", "GET /api/v1/sedes/x", "PATCH /api/v1/sedes/x", "GET /api/v1/terceros", "POST /api/v1/terceros", "GET /api/v1/terceros/x", "PATCH /api/v1/terceros/x", "GET /api/v1/terceros/export.csv", "POST /api/v1/users/x/reset-mfa"} {
 		method, path, _ := strings.Cut(route, " ")
 		r := httptest.NewRequest(method, path, nil)
 		r.Header.Set("Origin", "https://veta.test")
@@ -132,5 +144,56 @@ func TestBuildMux_SedesCreateNeedsPermission(t *testing.T) {
 	}
 	if got := post(login("admin@supellex.co", "admin_sistema"), "MDE"); got != 201 {
 		t.Fatalf("with core.sedes.crear: %d, want 201", got)
+	}
+}
+
+func TestBuildMux_TercerosExportNeedsPermission(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	us := users.NewService(pool)
+	h := buildMux(config.Config{BaseURL: "https://veta.test", SessionIdleTimeout: 30 * time.Minute, SessionAbsoluteTimeout: 12 * time.Hour}, pool)
+	const pw = "Correct-horse-battery-9"
+	login := func(email, role string) *http.Cookie {
+		u, err := us.Create(ctx, users.CreateInput{Email: email, FullName: "Test", Password: pw})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := us.SetRoles(ctx, u.ID, []users.AssignmentInput{{RoleKey: role}}); err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "/api/v1/auth/login", strings.NewReader(`{"email":"`+email+`","password":"`+pw+`"}`))
+		r.Header.Set("Origin", "https://veta.test")
+		h.ServeHTTP(rec, r)
+		if rec.Code != 200 {
+			t.Fatalf("login %s: %d %s", email, rec.Code, rec.Body)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE users SET totp_enabled = true WHERE id = $1`, u.ID); err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range rec.Result().Cookies() {
+			if c.Name == "veta_session" {
+				return c
+			}
+		}
+		t.Fatal("no session cookie")
+		return nil
+	}
+	get := func(ck *http.Cookie, path string) int {
+		r := httptest.NewRequest("GET", path, nil)
+		r.AddCookie(ck)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec.Code
+	}
+	asesor := login("asesor@supellex.co", "asesor_comercial")
+	if got := get(asesor, "/api/v1/terceros/export.csv"); got != 403 {
+		t.Fatalf("export without core.terceros.exportar: %d, want 403", got)
+	}
+	if got := get(asesor, "/api/v1/terceros"); got != 200 {
+		t.Fatalf("search with core.terceros.ver: %d, want 200", got)
+	}
+	if got := get(login("gerente@supellex.co", "gerencia"), "/api/v1/terceros/export.csv"); got != 200 {
+		t.Fatalf("export with core.terceros.exportar: %d, want 200", got)
 	}
 }

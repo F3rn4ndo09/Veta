@@ -68,6 +68,35 @@ type Session struct {
 	UserAgent  string
 }
 
+type Tercero struct {
+	ID                  uuid.UUID
+	DocType             string
+	DocNumber           string
+	Dv                  pgtype.Int2
+	PersonType          string
+	FirstName           string
+	MiddleName          string
+	LastName            string
+	SecondLastName      string
+	BusinessName        string
+	TradeName           string
+	TaxResponsibilities []string
+	TaxRegime           string
+	MunicipioDane       string
+	Address             string
+	Email               string
+	InvoiceEmail        string
+	Phone               string
+	Mobile              string
+	IsCustomer          bool
+	IsSupplier          bool
+	IsEmployee          bool
+	Active              bool
+	CreatedAt           pgtype.Timestamptz
+	UpdatedAt           pgtype.Timestamptz
+	DisplayName         pgtype.Text
+}
+
 type User struct {
 	ID           uuid.UUID
 	Email        string
