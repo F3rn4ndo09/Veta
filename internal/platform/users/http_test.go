@@ -298,6 +298,29 @@ func TestEscalation_SedeScope(t *testing.T) {
 	}
 }
 
+func TestEscalation_RolePermissionsNeedGlobalGrant(t *testing.T) {
+	s := newStack(t)
+	ack := s.login(s.user("admin_sistema"))
+	s.grant(ack, "compras", `"sistema.roles.editar","core.terceros.ver"`)
+	baq := uuid.New()
+	op := s.user()
+	if err := s.us.SetRoles(context.Background(), op.ID, []users.AssignmentInput{{RoleKey: "compras", SedeID: &baq}}); err != nil {
+		t.Fatal(err)
+	}
+	ock := s.login(op)
+	put := "/api/v1/roles/" + s.role("disenador").String() + "/permissions"
+	rec := s.do("PUT", put, `{"permissions":["core.terceros.ver"]}`, ock)
+	if rec.Code != 403 || code(t, rec) != "insufficient_privilege" {
+		t.Fatalf("permission held only for BAQ: %d %s", rec.Code, rec.Body)
+	}
+	if err := s.us.SetRoles(context.Background(), op.ID, []users.AssignmentInput{{RoleKey: "compras"}}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := s.do("PUT", put, `{"permissions":["core.terceros.ver"]}`, ock); rec.Code != 200 {
+		t.Fatalf("permission held globally: %d %s", rec.Code, rec.Body)
+	}
+}
+
 func TestEscalation_TargetMustBeCovered(t *testing.T) {
 	s := newStack(t)
 	ack := s.login(s.user("admin_sistema"))

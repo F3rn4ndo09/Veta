@@ -83,9 +83,11 @@ func requireAdminForAdminTarget(ctx context.Context, q *dbq.Queries, caller, tar
 
 // authorizeRoleChange checks a role replacement made by caller, inside the
 // writing transaction. Administrators may do anything (the last-admin guard
-// still applies). Everyone else: no self-changes, never admin_sistema, and
-// every role added, removed or re-scoped must have a permission set that is a
-// subset of the caller's own effective permissions.
+// still applies). Everyone else: no self-changes, never admin_sistema, the
+// target's own permissions must be covered by the caller, and every role
+// assignment added, removed or re-scoped (old and new scope each count) needs
+// each permission of its role covered by the caller at that scope: a global
+// assignment needs a global grant, one for sede X a global grant or one for X.
 func authorizeRoleChange(ctx context.Context, q *dbq.Queries, caller, target uuid.UUID, before []dbq.ListUserAssignmentsRow, after []Assignment) error {
 	isAdmin, err := q.IsActiveAdmin(ctx, caller)
 	if err != nil {

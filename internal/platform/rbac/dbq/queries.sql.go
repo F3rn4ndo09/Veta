@@ -182,6 +182,35 @@ func (q *Queries) ListRoles(ctx context.Context) ([]Role, error) {
 	return items, nil
 }
 
+const userGlobalPermissionKeys = `-- name: UserGlobalPermissionKeys :many
+SELECT DISTINCT rp.permission
+FROM users u
+JOIN user_roles ur ON ur.user_id = u.id
+JOIN role_permissions rp ON rp.role_id = ur.role_id
+WHERE u.id = $1 AND u.active AND ur.sede_id IS NULL
+`
+
+// Permissions an active user holds through assignments with sede_id NULL.
+func (q *Queries) UserGlobalPermissionKeys(ctx context.Context, id uuid.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, userGlobalPermissionKeys, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var permission string
+		if err := rows.Scan(&permission); err != nil {
+			return nil, err
+		}
+		items = append(items, permission)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const userHasAdminRole = `-- name: UserHasAdminRole :one
 SELECT EXISTS (
     SELECT 1 FROM users u

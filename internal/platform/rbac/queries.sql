@@ -67,3 +67,11 @@ SELECT EXISTS (
 
 -- name: UserHoldsRole :one
 SELECT EXISTS (SELECT 1 FROM user_roles WHERE user_id = $1 AND role_id = $2) AS holds;
+
+-- name: UserGlobalPermissionKeys :many
+-- Permissions an active user holds through assignments with sede_id NULL.
+SELECT DISTINCT rp.permission
+FROM users u
+JOIN user_roles ur ON ur.user_id = u.id
+JOIN role_permissions rp ON rp.role_id = ur.role_id
+WHERE u.id = $1 AND u.active AND ur.sede_id IS NULL;

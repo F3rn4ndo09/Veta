@@ -144,7 +144,9 @@ func authorizePermissionChange(ctx context.Context, q *dbq.Queries, caller, role
 	if holds {
 		return ErrInsufficientPrivilege
 	}
-	own, err := q.UserPermissionKeys(ctx, caller)
+	// A role applies to whoever holds it at any scope, so a permission may only
+	// be added when the caller holds it globally (R21).
+	own, err := q.UserGlobalPermissionKeys(ctx, caller)
 	if err != nil {
 		return fmt.Errorf("rbac: caller permissions: %w", err)
 	}
