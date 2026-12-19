@@ -1,0 +1,8 @@
+/bin/
+/veta
+.env
+.superpowers/
+web/node_modules/
+internal/web/dist/
+*.test
+*.out
