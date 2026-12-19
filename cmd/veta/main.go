@@ -19,7 +19,7 @@ func run(args []string) int {
 	case "serve":
 		return runServe(args[1:])
 	case "migrate":
-		return runStub("migrate")
+		return runMigrate(args[1:])
 	case "admin":
 		return runStub("admin")
 	default:

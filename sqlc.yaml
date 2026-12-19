@@ -1,0 +1,13 @@
+version: "2"
+# sqlc rejects an empty `sql` list, so a minimal placeholder package keeps
+# `make sqlc` valid. Domain tasks append their own entries (queries file
+# next to the package, same schema directory) and this one may then go.
+sql:
+  - engine: postgresql
+    schema: internal/platform/db/migrations
+    queries: internal/platform/db/queries.sql
+    gen:
+      go:
+        package: dbq
+        out: internal/platform/db/dbq
+        sql_package: pgx/v5

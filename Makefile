@@ -1,4 +1,4 @@
-.PHONY: test lint sqlc web build run
+.PHONY: test lint sqlc web build run migrate
 
 test:
 	go test ./...
@@ -19,3 +19,6 @@ build:
 
 run:
 	go run ./cmd/veta serve
+
+migrate:
+	go run ./cmd/veta migrate up
