@@ -2,13 +2,18 @@
 # then pgbackrest verify (deploy/scripts/backup.sh). Triggered by
 # veta-backup.timer at 02:00, before the 03:00 vzdump of the VM to PBS.
 #
+# A failure starts veta-alert@veta-backup.service.service (journal + optional
+# webhook, deploy/scripts/alert.sh).
+#
 # Install (repository cloned in /opt/veta):
-#   sudo cp /opt/veta/deploy/systemd/veta-backup.* /etc/systemd/system/
-#   sudo systemctl daemon-reload && sudo systemctl enable --now veta-backup.timer
+#   sudo cp /opt/veta/deploy/systemd/veta-*.service /opt/veta/deploy/systemd/veta-*.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now veta-backup.timer veta-backup-check.timer
 [Unit]
 Description=Veta pgBackRest backup (full on Sunday, diff otherwise) and verify
 Wants=docker.service
 After=docker.service
+OnFailure=veta-alert@%n.service
 
 [Service]
 Type=oneshot

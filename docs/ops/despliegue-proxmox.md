@@ -9,7 +9,8 @@ Dejar Veta funcionando en una VM Ubuntu Server LTS sobre el nodo Proxmox VE
   internet.
 - Tres capas de respaldo:
   1. pgBackRest dentro de la VM: PITR de PostgreSQL.
-  2. `vzdump` de la VM completa a `pbs03.sp`.
+  2. `vzdump` de la VM completa a pbs03, en el namespace `veta`
+     (almacenamiento `pbs03-veta.sp`).
   3. Copia fuera del sitio en `pbs01`, mediante un *sync job* PBS→PBS.
 - Una prueba de restauración que se puede repetir.
 
@@ -30,8 +31,8 @@ Las convenciones del documento:
 | Nodo | Proxmox VE 9.3, nodo independiente (sin clúster), 20 hilos, 125 GiB de RAM |
 | Almacenamiento de VMs | `zfs01.sp` (zfspool). Está al ~74 % de uso con 52 % de fragmentación |
 | Almacenamiento alterno | `freespace.sp` (dir, ~1,4 TB libres) |
-| PBS principal | `pbs03.sp`: destino del `vzdump` |
-| PBS fuera del sitio | `pbs01.sp`: recibe la copia por *sync job* (pull) desde pbs03 |
+| PBS principal | pbs03 (`pbs03.sp` ya conectado). Veta usa el namespace `veta` vía un almacenamiento nuevo, `pbs03-veta.sp` |
+| PBS fuera del sitio | pbs01 (`pbs01.sp`): recibe el namespace `veta` por *sync job* (pull) desde pbs03 |
 | Red | puente `vmbr0` (`enp4s0`), LAN `192.168.40.0/24`, puerta de enlace `192.168.40.1`, sin VLAN |
 | Sedes | pbs01, pbs03 y el nodo están en lugares distintos y se conectan por Tailscale |
 
@@ -201,25 +202,41 @@ se descarta.
 > **Rollback:** ponga `enable: 0` en `/etc/pve/firewall/cluster.fw` o restaure
 > la copia. `pve-firewall` aplica el cambio en segundos.
 
-1. Revise lo que ya existe:
+1. Revise lo que ya existe y haga la copia:
 
    ```
+   # cp -a /etc/pve/firewall /root/firewall.bak.$(date +%F) 2>/dev/null; ls -l /root/firewall.bak.*
    # cat /etc/pve/firewall/cluster.fw 2>/dev/null
    # cat /etc/pve/nodes/$(hostname)/host.fw 2>/dev/null
    # pve-firewall status
+   # grep -l '^enable: 1' /etc/pve/firewall/*.fw 2>/dev/null   # firewalls de guests "dormidos"
+   # grep -l 'firewall=1' /etc/pve/qemu-server/*.conf /etc/pve/lxc/*.conf 2>/dev/null
    ```
 
-2. Encienda el firewall de Datacenter sin cambiar el tráfico del nodo. Si
-   `cluster.fw` ya existe, agregue solo lo que falte en `[OPTIONS]`:
+   > **Atención:** mientras el firewall de Datacenter está apagado, los
+   > archivos `/etc/pve/firewall/<VMID>.fw` de **otras** VMs y contenedores no
+   > hacen nada. Al encenderlo (paso 2), **se activan todos a la vez**, con sus
+   > políticas (por ejemplo `policy_in: DROP`) en cada interfaz que tenga
+   > `firewall=1`. Revise cada archivo que listó el comando anterior. Si no
+   > está seguro de alguno, ponga en él `enable: 0` **antes** del paso 2.
 
-   ```
-   # cat >/etc/pve/firewall/cluster.fw <<'EOF'
-   [OPTIONS]
-   enable: 1
-   policy_in: ACCEPT
-   policy_out: ACCEPT
-   EOF
-   ```
+2. Encienda el firewall de Datacenter sin cambiar el tráfico del nodo.
+   **No sobrescriba** `cluster.fw` si ya existe: puede contener reglas,
+   IPSets o alias que otras configuraciones usan.
+   - Si **no** existe:
+
+     ```
+     # printf '[OPTIONS]\nenable: 1\npolicy_in: ACCEPT\npolicy_out: ACCEPT\n' >/etc/pve/firewall/cluster.fw
+     ```
+
+   - Si **ya** existe, edítelo (`nano /etc/pve/firewall/cluster.fw`). En la
+     sección `[OPTIONS]` (créela al principio del archivo si no está), deje
+     `enable: 1` y `policy_in: ACCEPT`. Si `policy_in` ya tenía otro valor,
+     anótelo: alguien lo decidió a propósito y no debe cambiarse sin
+     revisar las reglas del nodo.
+
+   Verificación: `pve-firewall status` dice `enabled/running`. Desde la
+   tailnet, la interfaz web del nodo (8006) sigue respondiendo.
 
 3. Cree el firewall de la VM:
 
@@ -398,26 +415,30 @@ No hace falta abrir UDP 41641 de entrada.
    $ sudo grep -c '=CHANGE_ME$' .env      # → 0
    ```
 
-3. Construya las imágenes en la VM. La de `db` es Ubuntu 26.04 con
-   `postgresql-18` y `pgbackrest` del archivo de Ubuntu:
+3. Instale `jq` (lo usan los scripts de `deploy/scripts/`):
 
    ```
-   $ sudo docker compose build
+   $ sudo apt install -y jq
    ```
 
-   Si la imagen de Veta se publica en un registro, puede usar
-   `sudo docker compose pull veta` en lugar de construirla.
+4. Construya las imágenes y levante el stack **siempre con `up.sh`**, no con
+   un `docker compose up -d` suelto. `up.sh` primero revisa:
+   - que `.env` exista y tenga modo 600;
+   - que no queden `CHANGE_ME`;
+   - que las direcciones de publicación no sean `0.0.0.0`.
 
-4. Levante el stack. El orden es: `db` sano → `migrate` (`veta migrate up`, una
-   sola vez) → `veta` → `caddy`.
+   Después levanta el stack y espera a que Veta y Caddy estén sanos. La
+   imagen de `db` es Ubuntu 26.04 con `postgresql-18` y `pgbackrest` del
+   archivo de Ubuntu. El orden de arranque es: `db` sano → `migrate`
+   (`veta migrate up`, una sola vez) → `veta` → `caddy`.
 
    ```
-   $ sudo docker compose up -d
+   $ sudo /opt/veta/deploy/scripts/up.sh --build
    $ sudo docker compose ps
    ```
 
-   Verificación: `db`, `veta` y `caddy` aparecen como `running (healthy)` o
-   `running`, y `migrate` como `exited (0)`.
+   Verificación: la salida termina en `==> stack up and healthy`. `db`, `veta`
+   y `caddy` aparecen como `running (healthy)` y `migrate` como `exited (0)`.
 
    ```
    $ curl -sS --resolve veta.supellex.lan:443:<IP_LAN_VM> -k https://veta.supellex.lan/healthz
@@ -425,6 +446,11 @@ No hace falta abrir UDP 41641 de entrada.
    $ curl -sS --resolve veta.supellex.lan:443:<IP_TS_VM> -k https://veta.supellex.lan/healthz
    {"status":"ok"}
    ```
+
+   Si `db` arranca después de una restauración y la recuperación de WAL dura
+   más que la ventana del *healthcheck* (unos 110 s), `migrate` y `veta` no
+   arrancan. Espere a que `docker compose logs db` deje de mostrar
+   `waiting for recovery to finish` y vuelva a ejecutar `up.sh`.
 
 5. Instale el certificado raíz de Caddy en los equipos (ver
    [Certificado raíz de Caddy](#certificado-raíz-de-caddy-tls-internal)).
@@ -469,221 +495,364 @@ minuto.
 |---|---|---|
 | `backup.sh full` (+ `pgbackrest verify`) | domingos a las 02:00 | `veta-backup.timer` |
 | `backup.sh diff` (+ `pgbackrest verify`) | lunes a sábado a las 02:00 | `veta-backup.timer` |
-| Retención | `repo1-retention-full=4`: 4 completos (~4 semanas de PITR); los diferenciales y el WAL vencen con su completo | `deploy/postgres/pgbackrest.conf` |
+| `backup-check.sh` | todos los días a las 07:00 | `veta-backup-check.timer` |
+| Alerta si falla cualquiera de los dos | al fallar | `veta-alert@.service` → `alert.sh` |
+| Retención | completos por **28 días** (`repo1-retention-full-type=time`, `repo1-retention-full=28`) | `deploy/postgres/pgbackrest.conf` |
 
-1. Instale el timer:
+**Retención.** Con `repo1-retention-full-type=count`, el valor por defecto,
+`repo1-retention-full` contaría *respaldos completos*. Entonces el completo
+extra que hace `upgrade.sh` antes de cada actualización ocuparía un lugar y
+acortaría la ventana de PITR. Por eso la retención se cuenta en días. Los
+diferenciales y el WAL vencen junto con su completo. Mantenga espacio para la
+retención más un completo (`df -h` en la VM y `pgbackrest info`).
+
+**Pérdida de datos aceptada (RPO).**
+- Dentro de la VM: alrededor de 1 minuto (WAL archivado cada 60 s).
+- Fuera de la VM: hasta **24 horas**. El repositorio de pgBackRest vive en el
+  disco de la VM y sale de ella solo con el `vzdump` nocturno (paso 8) y el
+  *sync* a pbs01 (paso 9). Si el disco de la VM y el nodo se pierden a la vez,
+  se pierde lo hecho desde las 03:00.
+- Mejora futura opcional: un segundo repositorio `repo2` fuera de la VM, por
+  ejemplo un almacenamiento S3 compatible o SFTP en otra sede, alcanzable
+  por Tailscale. Así el WAL sale de la VM cada minuto y el RPO fuera de sitio
+  baja a minutos. Requiere cambiar `pgbackrest.conf` y volver a probar
+  `restore-test.sh`.
+
+1. Instale los timers y la alerta:
 
    ```
-   $ sudo cp /opt/veta/deploy/systemd/veta-backup.* /etc/systemd/system/
+   $ sudo cp /opt/veta/deploy/systemd/veta-*.service /opt/veta/deploy/systemd/veta-*.timer /etc/systemd/system/
    $ sudo systemctl daemon-reload
-   $ sudo systemctl enable --now veta-backup.timer
-   $ systemctl list-timers veta-backup.timer
+   $ sudo systemctl enable --now veta-backup.timer veta-backup-check.timer
+   $ systemctl list-timers 'veta-*'
    ```
 
-2. Haga el primer completo a mano y verifique:
+2. Configure el destino de las alertas. Cuando `veta-backup.service` o
+   `veta-backup-check.service` fallan, `alert.sh` siempre escribe en el
+   journal (`journalctl -t veta-alert`). Además, si `VETA_ALERT_WEBHOOK` está
+   definida en `deploy/.env`, envía un POST con el texto. Por ejemplo, a un
+   tema de un ntfy propio alcanzable por Tailscale, al que se suscribe el
+   celular del responsable. El token, si lo hay, va solo en `.env`.
+   Pruebe la alerta y el chequeo:
+
+   ```
+   $ sudo systemctl start veta-alert@prueba.service
+   $ journalctl -t veta-alert -n 5              # debe aparecer "prueba FAILED"
+   $ sudo systemctl start veta-backup-check.service && systemctl status veta-backup-check.service --no-pager
+   ```
+
+   La notificación de prueba debe llegar al celular.
+
+3. Haga el primer completo a mano y verifique:
 
    ```
    $ sudo /opt/veta/deploy/scripts/backup.sh full
    ```
 
-   La salida termina en `==> backup full OK`. El script falla si
+   La salida termina en `==> backup full OK: <ETIQUETA>`. El script falla si
    `pgbackrest verify` no informa `status: ok`.
 
-3. Revise el estado en cualquier momento:
+4. Revise el estado en cualquier momento:
 
    ```
    $ cd /opt/veta/deploy && sudo docker compose exec db pgbackrest --stanza=veta info
-   $ journalctl -u veta-backup.service --since -2d
+   $ journalctl -u veta-backup.service -u veta-backup-check.service --since -2d
    ```
 
-El repositorio vive dentro del disco de la VM. Sale del sitio gracias al
-`vzdump` (paso 8) y al *sync* hacia pbs01 (paso 9).
+`backup-check.sh` falla en estos casos:
+- falla `pgbackrest check`;
+- el último respaldo terminado tiene más de 36 h
+  (`VETA_BACKUP_MAX_AGE_HOURS`);
+- el archivado de WAL está fallando ahora mismo
+  (`last_failed_time > last_archived_time` en `pg_stat_archiver`);
+- `failed_count` creció desde el chequeo anterior.
 
-## 8. `vzdump` de la VM a `pbs03.sp`
+## 8. `vzdump` de la VM a pbs03, en el namespace `veta`
+
+Los respaldos de Veta van a un **namespace propio, `veta`**, en el datastore
+de pbs03, a través de un almacenamiento de PVE dedicado: `pbs03-veta.sp`.
+Así la retención, la verificación, el cifrado y el *sync* de Veta no tocan
+los respaldos de las demás VMs, que siguen en `pbs03.sp`.
 
 1. **Revise primero lo que ya existe.** No duplique trabajos.
 
    ```
    # cat /etc/pve/jobs.cfg
+   # grep -nE '^\s+(all|pool|exclude|vmid|storage) ' /etc/pve/jobs.cfg
    # grep -A8 '^pbs:' /etc/pve/storage.cfg
-   # pvesm status | grep -E 'pbs0[13]\.sp'
+   # pvesm status | grep -E 'pbs0[13]'
    ```
 
-   `pbs01.sp` y `pbs03.sp` muestran el mismo espacio usado (~1,57 TB). Puede
-   ser que ya exista un *sync* entre ellos, o que las dos entradas apunten al
-   mismo servidor o datastore. En `storage.cfg`, compare `server` y
-   `datastore`. Si son iguales, aclárelo antes de seguir: la copia "fuera del
-   sitio" no existiría.
+   - Un trabajo con `all 1` (todas las VMs) o con `pool <nombre>` (si la VM
+     de Veta entra en ese pool) también respaldaría a Veta. Sumado al
+     trabajo de abajo, serían respaldos dobles, y el segundo iría con otra
+     retención. Excluya a Veta de ese trabajo y **conserve la lista
+     existente**: `exclude` reemplaza la lista completa.
 
-2. **Retención: en PBS 4.x, la maneja PBS.** Puede ponerse en el trabajo de
-   PVE (`prune-backups`), pero aquí se configura como *prune job* en pbs03
-   (paso 8.4) y el trabajo de PVE queda con `keep-all=1`. Así:
+     ```
+     # pvesh get /cluster/backup/<ID_EXISTENTE> --output-format json | grep -o '"exclude":"[^"]*"'
+     # pvesh set /cluster/backup/<ID_EXISTENTE> --exclude <EXCLUIDAS_ACTUALES>,<VMID>   # (verificar)
+     ```
+
+   - `pbs01.sp` y `pbs03.sp` muestran el mismo espacio usado (~1,57 TB). Puede
+     ser que ya exista un *sync* entre ellos, o que las dos entradas apunten
+     al mismo servidor o datastore. En `storage.cfg`, compare `server` y
+     `datastore`. Si son iguales, aclárelo antes de seguir: la copia "fuera
+     del sitio" no existiría.
+
+2. **Cree el namespace `veta` en pbs03.** En la interfaz de pbs03, vaya a
+   *Datastore → <DATASTORE_PBS03> → Content* y agregue el namespace `veta`
+   (botón de namespace). También se puede desde el nodo PVE:
+
+   ```
+   # proxmox-backup-client namespace create veta --repository '<USUARIO_PBS03>@<IP_PBS03>:<DATASTORE_PBS03>'   # (verificar)
+   ```
+
+   El usuario que usa PVE necesita al menos `DatastoreBackup` sobre
+   `/datastore/<DATASTORE_PBS03>/veta`. Si ya lo tiene sobre
+   `/datastore/<DATASTORE_PBS03>` con propagación, no hace falta nada más.
+
+3. **Cree el almacenamiento `pbs03-veta.sp`** con los mismos datos de
+   conexión de `pbs03.sp` (servidor, datastore, usuario y huella, de
+   `grep -A8 '^pbs: pbs03.sp' /etc/pve/storage.cfg`) más el namespace. La
+   retención de PVE queda en `keep-all=1` **solo** para este almacenamiento,
+   porque la retención la maneja PBS (paso 6).
+
+   ```
+   # pvesm add pbs pbs03-veta.sp --server <IP_PBS03> --datastore <DATASTORE_PBS03> \
+       --namespace veta --username <USUARIO_PBS03> --fingerprint '<HUELLA_PBS03>' \
+       --password "$(cat /etc/pve/priv/storage/pbs03.sp.pw)" \
+       --content backup --prune-backups keep-all=1
+   # pvesm status --storage pbs03-veta.sp
+   ```
+
+   **Por qué la retención va en PBS (PBS 4.x).** Se puede poner en PVE
+   (`prune-backups`), pero aquí la maneja un *prune job* de pbs03 limitado
+   al namespace `veta`. Así:
    - hay una sola política;
-   - la limpieza no depende del nodo;
-   - el usuario o token de PVE en pbs03 no necesita `Datastore.Prune`, de modo
-     que un nodo comprometido no puede borrar respaldos.
+   - no depende del nodo;
+   - el usuario de PVE no necesita `Datastore.Prune`, y un nodo comprometido
+     no puede borrar respaldos.
 
-   Si el trabajo existente de PVE ya tiene `prune-backups` para otras VMs,
-   déjelo como está y no incluya a Veta en él.
+4. **Cifrado del lado del cliente (recomendado, antes del primer
+   respaldo).** pbs03 y pbs01 están en otras sedes. Con cifrado, quien tenga
+   acceso a esos servidores no puede leer la base de datos.
 
-3. Cree el trabajo diario a las 03:00, en modo `snapshot`, solo hacia
-   `pbs03.sp`:
+   > **Advertencia: sin la clave, los respaldos no se pueden recuperar.**
+   > Perder la clave equivale a perder todos los respaldos cifrados. Nadie
+   > puede recuperarlos, tampoco Proxmox. Además, al borrar el almacenamiento
+   > `pbs03-veta.sp` de PVE se borra su archivo de clave.
+   >
+   > La clave es **por almacenamiento**. Por eso se pone en `pbs03-veta.sp` y
+   > no en `pbs03.sp`: solo se cifran los respaldos de Veta.
+
+   ```
+   # pvesm set pbs03-veta.sp --encryption-key autogen
+   # ls -l /etc/pve/priv/storage/pbs03-veta.sp.enc
+   # proxmox-backup-client key paperkey /etc/pve/priv/storage/pbs03-veta.sp.enc --output-format text > /root/pbs03-veta-paperkey.txt
+   ```
+
+   **Custodia de la clave (obligatoria, el mismo día):**
+   - Copie el contenido de `/etc/pve/priv/storage/pbs03-veta.sp.enc` al
+     gestor de contraseñas de la empresa.
+   - Imprima `pbs03-veta-paperkey.txt` (QR + texto), guárdelo en un sobre
+     cerrado en la caja fuerte de una sede distinta a la del nodo y borre el
+     archivo: `shred -u /root/pbs03-veta-paperkey.txt`.
+   - **Nunca** deje la clave solo en el nodo: si el nodo se pierde, la clave
+     se pierde con él.
+   - Para restaurar desde pbs01, el PVE que restaura necesita un
+     almacenamiento hacia el namespace `veta` de pbs01 con la misma clave:
+     `pvesm add pbs pbs01-veta.sp … --namespace veta --encryption-key <archivo.enc>`.
+
+5. **Cree el trabajo diario** a las 03:00, en modo `snapshot`, hacia
+   `pbs03-veta.sp`:
 
    ```
    # pvesh create /cluster/backup --id veta-pbs03 \
-       --vmid <VMID> --storage pbs03.sp --mode snapshot \
+       --vmid <VMID> --storage pbs03-veta.sp --mode snapshot \
        --schedule '03:00' --enabled 1 --repeat-missed 1 \
        --prune-backups keep-all=1 \
        --fleecing enabled=1,storage=zfs01.sp \
+       --notification-mode notification-system \
        --notes-template '{{guestname}} {{vmid}}' \
-       --comment 'Veta: diario 03:00 a pbs03 (retención en PBS)'
+       --comment 'Veta: diario 03:00 a pbs03/ns veta (retención en PBS)'
    # cat /etc/pve/jobs.cfg
    ```
 
-   `fleecing` guarda en el nodo los bloques que la VM escribe durante el
-   respaldo. Sin esa opción, como pbs03 está en otra sede y se llega por VPN,
-   la VM escribiría a la velocidad del enlace mientras dura el `vzdump`.
-   En modo `snapshot`, el agente QEMU congela los sistemas de archivos un
-   instante, y PostgreSQL arranca de esa copia como después de un corte de
-   luz. Lo consistente para la base de datos es el repositorio de pgBackRest
-   que viaja dentro de la VM.
+   - `fleecing` guarda en el nodo los bloques que la VM escribe durante el
+     respaldo. Sin esa opción, como pbs03 está en otra sede y se llega por
+     VPN, la VM escribiría a la velocidad del enlace mientras dura el
+     `vzdump`.
+   - En modo `snapshot`, el agente QEMU congela los sistemas de archivos un
+     instante, y PostgreSQL arranca de esa copia como después de un corte de
+     luz. Lo consistente para la base de datos es el repositorio de
+     pgBackRest que viaja dentro de la VM.
 
    **Primer respaldo:** es completo y cruza la VPN entre sedes. Lance el
    primero fuera de horario (por ejemplo un viernes en la noche) y
    obsérvelo:
 
    ```
-   # vzdump <VMID> --storage pbs03.sp --mode snapshot --fleecing enabled=1,storage=zfs01.sp
+   # vzdump <VMID> --storage pbs03-veta.sp --mode snapshot --fleecing enabled=1,storage=zfs01.sp
    ```
 
    Los siguientes son incrementales: el *dirty bitmap* de QEMU envía solo los
    bloques cambiados mientras la VM no se apague.
 
-4. En **pbs03** (como root), active la verificación posterior y la
-   retención:
+6. **En pbs03** (como root): verificación posterior y retención del
+   namespace `veta`.
+
+   > **Antes de ejecutar:** `verify-new` es una opción de **todo el
+   > datastore**. Desde ese momento, PBS verifica cada respaldo nuevo de
+   > todas las VMs, lo que suma lectura de disco en pbs03. Si eso no es
+   > aceptable, omita esa línea y confíe en el *verify job* diario, que sí
+   > se limita a `--ns veta`. El *prune job* y el *verify job* van con
+   > `--ns veta`. Sin ese parámetro, aplicarían a **todo** el datastore y
+   > borrarían respaldos de otras VMs según la retención de Veta.
 
    ```
-   # proxmox-backup-manager datastore list
    # proxmox-backup-manager prune-job list
    # proxmox-backup-manager verify-job list
    # proxmox-backup-manager datastore update <DATASTORE_PBS03> --verify-new true
    # proxmox-backup-manager prune-job create veta-retencion --store <DATASTORE_PBS03> \
-       --schedule '05:00' --keep-daily 7 --keep-weekly 4 --keep-monthly 6   # (verificar) filtro por grupo
+       --ns veta --max-depth 0 \
+       --schedule '05:00' --keep-daily 7 --keep-weekly 4 --keep-monthly 6
    # proxmox-backup-manager verify-job create veta-verify --store <DATASTORE_PBS03> \
-       --schedule '04:30' --ignore-verified true --outdated-after 30
+       --ns veta --schedule '04:30' --ignore-verified true --outdated-after 30
+   # proxmox-backup-manager prune-job list
    ```
 
    - `verify-new true` verifica cada respaldo apenas termina. Es la
      "verificación posterior".
    - El *verify job* vuelve a verificar cada 30 días.
-   - **(verificar)** Un *prune job* aplica a todo el datastore, o a un
-     *namespace* con `--ns`. No acepta filtro por grupo. Si en el datastore
-     hay respaldos de otras VMs con otra retención, use un *namespace* propio
-     para Veta (opción `namespace` del almacenamiento PBS en PVE) o un
-     `prune-job` que ya cubra a todos.
-   - Programe la recolección de basura después del *prune*, si no existe:
+   - La recolección de basura (GC) es del datastore completo. Si no tiene
+     horario, prográmela después del *prune*:
      `proxmox-backup-manager datastore update <DATASTORE_PBS03> --gc-schedule '05:30'`.
 
-5. **Cifrado del lado del cliente (recomendado).** pbs03 y pbs01 están en
-   otras sedes. Con cifrado, quien tenga acceso a esos servidores no puede
-   leer la base de datos.
+7. **Notificaciones de PVE y PBS (obligatorio, y pruébelas).** Un respaldo
+   que falla sin que nadie se entere no sirve.
+   - **PVE** (*Datacenter → Notifications*):
+     1. Cree un destino (*target*): SMTP, Gotify o Webhook. El webhook puede
+        apuntar al mismo ntfy de `VETA_ALERT_WEBHOOK`.
+     2. Use el botón **Test** del destino y confirme que la prueba llega.
+     3. Cree un *matcher* con `match-field exact:type=vzdump` y severidad
+        `error` y `warning` hacia ese destino.
+     4. El trabajo del paso 5 ya usa `--notification-mode notification-system`.
+        Los datos de los destinos quedan en `/etc/pve/notifications.cfg` y
+        `/etc/pve/priv/notifications.cfg`.
+   - **PBS** (en pbs03 y en pbs01, *Configuration → Notifications*):
+     1. Cree un destino igual que en PVE y pruébelo con **Test**.
+     2. Cree un *matcher* con `match-field exact:type=verification,prune,sync,gc`
+        y severidad `error`.
+     3. Confirme que cada datastore usa el sistema nuevo (en la CLI, los
+        datastores creados por línea de comandos quedan en `legacy-sendmail`):
 
-   > **Advertencia: sin la clave, los respaldos no se pueden recuperar.**
-   > Perder la clave equivale a perder todos los respaldos cifrados. Nadie
-   > puede recuperarlos, tampoco Proxmox. Además, al borrar el almacenamiento
-   > de PVE se borra su archivo de clave.
-   >
-   > El cifrado se configura **por almacenamiento**. Al activarlo en
-   > `pbs03.sp`, **todas** las VMs que respaldan ahí pasan a cifrarse. El
-   > primer respaldo de cada una no se deduplica contra los anteriores y sube
-   > completo por la VPN. Si eso no es aceptable, agregue una segunda entrada
-   > PBS al mismo servidor solo para Veta (con `--namespace veta`) y apunte el
-   > trabajo del paso 8.3 a ella.
+        ```
+        # proxmox-backup-manager datastore update <DATASTORE> --notification-mode notification-system   # (verificar)
+        ```
 
-   ```
-   # pvesm set pbs03.sp --encryption-key autogen
-   # ls -l /etc/pve/priv/storage/pbs03.sp.enc
-   # proxmox-backup-client key paperkey /etc/pve/priv/storage/pbs03.sp.enc --output-format text > /root/pbs03.sp-paperkey.txt
-   ```
+   - **Prueba real** (una vez): ejecute a mano el *verify job*
+     (`proxmox-backup-manager verify-job run veta-verify`, verificar) y
+     el trabajo de PVE (*Datacenter → Backup → Run now*). Confirme que llega
+     la notificación de éxito. Para probar una falla, apague pbs03 en una
+     ventana de mantenimiento o use una huella errónea en una copia de
+     prueba del almacenamiento.
 
-   **Custodia de la clave (obligatoria, el mismo día):**
-   - Copie el contenido de `/etc/pve/priv/storage/pbs03.sp.enc` al gestor de
-     contraseñas de la empresa.
-   - Imprima `pbs03.sp-paperkey.txt` (QR + texto), guárdelo en un sobre
-     cerrado en la caja fuerte de una sede distinta a la del nodo y borre el
-     archivo: `shred -u /root/pbs03.sp-paperkey.txt`.
-   - **Nunca** deje la clave solo en el nodo: si el nodo se pierde, la clave
-     se pierde con él.
-   - Para restaurar desde pbs01 en otra sede, el PVE de esa sede necesita la
-     misma clave: `pvesm set pbs01.sp --encryption-key <archivo.enc>`.
-
-6. Verificación, al día siguiente:
+8. Verificación, al día siguiente:
 
    ```
-   # pvesm list pbs03.sp --vmid <VMID>
+   # pvesm list pbs03-veta.sp --vmid <VMID>
    ```
 
-   En la interfaz de pbs03 (*Datastore → Content*), el respaldo debe aparecer
-   con el estado de verificación en verde y, si está cifrado, con el candado.
+   En la interfaz de pbs03 (*Datastore → Content → namespace `veta`*), el
+   respaldo debe aparecer con el estado de verificación en verde y el
+   candado de cifrado.
 
-## 9. Copia fuera del sitio: pbs01 trae los respaldos de pbs03
+## 9. Copia fuera del sitio: pbs01 trae el namespace `veta` de pbs03
 
 El *sync job* se crea **en pbs01** (modo *pull*) y corre **después** de la
 ventana de verificación de pbs03: `vzdump` 03:00 → `verify-new` → *verify
-job* 04:30 → *prune* 05:00 → GC 05:30.
+job* 04:30 → *prune* 05:00 → GC 05:30 → *sync* 06:30.
 
 1. Revise si ya existe (vea la observación del paso 8.1):
 
    ```
    # proxmox-backup-manager remote list
    # proxmox-backup-manager sync-job list
+   # cat /etc/proxmox-backup/sync.cfg
    ```
 
-   Si ya hay un *sync* de todo el datastore de pbs03, no cree otro. Solo
-   confirme el horario y que `remove-vanished` sea `false`.
+   Un *sync* existente de todo el datastore de pbs03 (`remote-ns` raíz, sin
+   `max-depth`) ya recorre los namespaces y copia `veta` a un namespace del
+   mismo nombre en pbs01. Si es así, no cree otro. Solo confirme el
+   horario, que `remove-vanished` sea `false`, y siga en el punto 4.
 
-2. Si no existe, en pbs03 cree un usuario con permiso de solo lectura
-   (`DatastoreReader` sobre `/datastore/<DATASTORE_PBS03>`) y anote la huella
-   del certificado de pbs03 (`proxmox-backup-manager cert info | grep Fingerprint`).
-   Luego, en pbs01:
+2. **En pbs03**, cree una identidad de solo lectura para el *sync*. Use un
+   token de API, no la contraseña de un usuario. Limite el permiso al
+   namespace `veta`:
 
    ```
-   # proxmox-backup-manager remote create pbs03 --host <IP_PBS03> \
-       --userid 'sync@pbs' --password '<CONTRASEÑA>' --fingerprint '<HUELLA_PBS03>'
-   # proxmox-backup-manager sync-job create pbs03-a-pbs01 \
-       --remote pbs03 --remote-store <DATASTORE_PBS03> --store <DATASTORE_PBS01> \
+   # proxmox-backup-manager user create sync@pbs --comment 'sync desde pbs01'   # (verificar) si no existe
+   # proxmox-backup-manager user generate-token sync@pbs pbs01
+   # proxmox-backup-manager acl update /datastore/<DATASTORE_PBS03>/veta DatastoreReader --auth-id 'sync@pbs!pbs01'
+   # proxmox-backup-manager cert info | grep Fingerprint
+   ```
+
+   `generate-token` muestra el secreto **una sola vez**. Guárdelo en el
+   gestor de contraseñas.
+
+3. **En pbs01**, cree el namespace `veta` en su datastore (como en el paso
+   8.2), el *remote* y el *sync* limitado a ese namespace. Lo más seguro es
+   hacerlo en la interfaz (*Configuration → Remotes* y *Datastore → Sync
+   Jobs*), para que el secreto no quede en el historial de la shell. Por
+   CLI, deje un espacio al inicio de la línea y use `HISTCONTROL=ignorespace`:
+
+   ```
+   #  proxmox-backup-manager remote create pbs03 --host <IP_PBS03> \
+       --auth-id 'sync@pbs!pbs01' --password '<SECRETO_DEL_TOKEN>' --fingerprint '<HUELLA_PBS03>'
+   # proxmox-backup-manager sync-job create pbs03-veta-a-pbs01 \
+       --remote pbs03 --remote-store <DATASTORE_PBS03> --remote-ns veta \
+       --store <DATASTORE_PBS01> --ns veta --max-depth 0 \
        --schedule '06:30' --remove-vanished false \
-       --group-filter group:vm/<VMID> \
        --rate-in 20MiB
    ```
 
-   - `--group-filter group:vm/<VMID>` limita la copia a Veta. Quítelo si se
-     quieren todas las VMs.
-   - `--rate-in` evita saturar la VPN durante el día mientras corre el primer
-     *sync*, que es completo. Ajústelo al enlace.
-   - Dé a pbs01 su propio *prune job* (igual o más largo, por ejemplo
-     `--keep-daily 7 --keep-weekly 4 --keep-monthly 12`), su propia GC y un
-     *verify job* semanal. Con `remove-vanished false`, lo que se borra en
-     pbs03 no se borra en pbs01.
+   - `--auth-id` es el nombre del campo en PBS 2.x a 4.x. La documentación
+     antigua muestra `--userid`.
+   - `--rate-in` evita saturar la VPN durante el día mientras corre el
+     primer *sync*, que es completo. Ajústelo al enlace.
 
-3. Verificación, al día siguiente, en pbs01:
+4. Dé a pbs01 su propia retención para el namespace `veta`, igual o más
+   larga, y su verificación. Con `remove-vanished false`, lo que se borra en
+   pbs03 no se borra en pbs01:
+
+   ```
+   # proxmox-backup-manager prune-job create veta-retencion --store <DATASTORE_PBS01> \
+       --ns veta --max-depth 0 --schedule '08:00' --keep-daily 7 --keep-weekly 4 --keep-monthly 12
+   # proxmox-backup-manager verify-job create veta-verify --store <DATASTORE_PBS01> \
+       --ns veta --schedule 'sun 09:00' --ignore-verified true --outdated-after 30
+   ```
+
+   Configure las notificaciones de pbs01 como en el paso 8.7.
+
+5. Verificación, al día siguiente, en pbs01:
 
    ```
    # proxmox-backup-manager sync-job list
    # proxmox-backup-manager task list --limit 20 | grep -i sync   # (verificar)
    ```
 
-   En la interfaz de pbs01 debe aparecer el grupo `vm/<VMID>` con la fecha del
-   día.
+   En la interfaz de pbs01 (*Datastore → Content → namespace `veta`*) debe
+   aparecer el grupo `vm/<VMID>` con la fecha del día.
 
 ## 10. Prueba de restauración trimestral
 
-Primero de enero, abril, julio y octubre (o después de cada actualización
-mayor):
+Hágala el primero de enero, abril, julio y octubre, y después de cada
+actualización mayor:
 
-1. En la VM: restaurar PostgreSQL a un contenedor desechable. No toca el
-   volumen de producción, monta el repositorio en solo lectura y corre sin
-   red.
+1. **En la VM, restaure PostgreSQL a un contenedor desechable.** La prueba
+   no toca el volumen de producción, monta el repositorio en solo lectura y
+   corre sin red. Antes de empezar, revisa que haya espacio libre.
 
    ```
    $ sudo /opt/veta/deploy/scripts/restore-test.sh
@@ -692,11 +861,11 @@ mayor):
 
    Cada ejecución debe terminar en `RESTORE OK`.
 
-2. En el nodo: restaurar la VM desde pbs03 a un VMID nuevo, **con la red
-   desconectada** para no duplicar la IP, y comprobar que arranca (ver 11.1,
-   variante de prueba).
-3. Registre el resultado en el acta de TI: fecha, respaldo usado, duración,
-   `RESTORE OK` (sí/no), quién la hizo e incidencias.
+2. **En el nodo, restaure la VM desde pbs03 a un VMID nuevo**, con la red
+   desconectada para no duplicar la IP, y compruebe que arranca. Use la
+   variante de prueba del paso 11.1.
+3. **Registre el resultado en el acta de TI:** fecha, respaldo usado,
+   duración, `RESTORE OK` (sí/no), quién la hizo e incidencias.
 
 ---
 
@@ -704,8 +873,9 @@ mayor):
 
 > **Antes de cualquier restauración destructiva:**
 > 1. Tome un respaldo del estado actual, aunque esté dañado, para poder
->    volver atrás:
->    `# vzdump <VMID> --storage pbs03.sp --mode snapshot --notes-template 'antes de restaurar'`.
+>    volver atrás. Márquelo como protegido para que ningún *prune* lo borre:
+>    `# vzdump <VMID> --storage pbs03-veta.sp --mode snapshot --protected 1 --notes-template 'antes de restaurar'`.
+>    Cuando ya no lo necesite, quite la protección desde la interfaz de pbs03.
 > 2. Anote el respaldo que va a restaurar y la hora objetivo.
 > 3. Avise a los usuarios y detenga el uso de Veta.
 
@@ -714,57 +884,66 @@ mayor):
 1. Liste los respaldos:
 
    ```
-   # pvesm list pbs03.sp --vmid <VMID>
+   # pvesm list pbs03-veta.sp --vmid <VMID>
    ```
 
-   Si pbs03 no está disponible, use `pbs01.sp`.
+   Si pbs03 no está disponible, use el almacenamiento hacia el namespace
+   `veta` de pbs01 (`pbs01-veta.sp`, paso 8.4).
 
-2. **Variante de prueba** (no destructiva): restaure a un VMID nuevo sin red.
+2. **Variante de prueba (no destructiva).** Restaure a un VMID nuevo sin
+   red:
 
    ```
-   # qmrestore pbs03.sp:backup/vm/<VMID>/<FECHA_ISO> <VMID_PRUEBA> --storage zfs01.sp --unique 1
+   # qmrestore pbs03-veta.sp:backup/vm/<VMID>/<FECHA_ISO> <VMID_PRUEBA> --storage zfs01.sp --unique 1
    # qm set <VMID_PRUEBA> --net0 virtio,bridge=vmbr0,firewall=1,link_down=1 --onboot 0
    # qm start <VMID_PRUEBA>
    ```
 
-   Revise el arranque por la consola y luego `qm stop <VMID_PRUEBA>` y
-   `qm destroy <VMID_PRUEBA>`.
+   Revise el arranque por la consola. Después ejecute `qm stop <VMID_PRUEBA>`
+   y `qm destroy <VMID_PRUEBA>`.
 
-3. **Variante de reemplazo** (destructiva: sobrescribe la VM actual).
+3. **Variante de reemplazo (destructiva: sobrescribe la VM actual).**
 
    ```
    # qm shutdown <VMID> --timeout 120 || qm stop <VMID>
-   # qmrestore pbs03.sp:backup/vm/<VMID>/<FECHA_ISO> <VMID> --storage zfs01.sp --force 1
+   # qmrestore pbs03-veta.sp:backup/vm/<VMID>/<FECHA_ISO> <VMID> --storage zfs01.sp --force 1
    # qm start <VMID>
    ```
 
-   PVE 9.3 compara el `uid` del respaldo con el de la VM existente y rechaza
-   la restauración si son distintos (VMID reutilizado). Solo si está seguro de
-   que es la VM correcta, agregue `--allow-identity-mismatch 1`. Con
-   `--live-restore 1`, la VM arranca mientras se restaura. Es útil si el enlace
-   con el PBS es lento, pero si la restauración falla a mitad de camino, la VM
-   queda inutilizable.
+   **(verificar)** La documentación de pve-docs, en la sección *Restore Over
+   an Existing Guest* de `vzdump`, describe la "identidad de guest" de PVE
+   9.3. `qmrestore` rechaza un respaldo cuyo `uid` no coincide con el de la
+   VM existente, por ejemplo cuando se reutilizó un VMID, salvo que se use
+   `--allow-identity-mismatch 1`. Confirme con `qmrestore --help` que la
+   opción existe en el nodo. Úsela solo si está seguro de que es la VM
+   correcta.
 
-4. Verificación: `curl -k https://veta.supellex.lan/healthz` responde
+   Con `--live-restore 1`, la VM arranca mientras se restaura. Sirve si el
+   enlace con el PBS es lento, pero si la restauración falla a mitad de
+   camino, la VM queda inutilizable.
+
+4. **Verificación:** `curl -k https://veta.supellex.lan/healthz` responde
    `{"status":"ok"}`. Luego corra `restore-test.sh`.
 
-**Rollback:** restaure con `qmrestore` el respaldo "antes de restaurar" del
-recuadro inicial.
+**Rollback:** restaure con `qmrestore` el respaldo protegido "antes de
+restaurar" del recuadro inicial.
 
-**Desastre en la sede del nodo:** en otro PVE, agregue `pbs01.sp` (con la
-clave de cifrado del paso 8.5) y restaure desde ahí con el mismo
-`qmrestore`. Revise `cpu`, `vmbr0` y las IP de la nueva red. Luego actualice
-`VETA_BIND_IP_LAN` y `VETA_BIND_IP_TS` en `.env`, y el DNS.
+**Desastre en la sede del nodo:**
+1. En otro PVE, agregue `pbs01-veta.sp` (namespace `veta`, con la clave de
+   cifrado del paso 8.4) y restaure desde ahí con el mismo `qmrestore`.
+2. Revise `cpu`, `vmbr0` y las IP de la nueva red.
+3. Actualice `VETA_BIND_IP_LAN` y `VETA_BIND_IP_TS` en `.env`, y el DNS.
 
 ### 11.2 Restaurar PostgreSQL a un punto en el tiempo (pgBackRest)
 
-Úselo cuando la VM está sana pero los datos no: un borrado o una
-actualización con errores. Probado de punta a punta con el stack de este
-repositorio.
+Use esta restauración cuando la VM está sana pero los datos no, por ejemplo
+tras un borrado o una actualización con errores. El procedimiento se probó
+de punta a punta con el stack de este repositorio, incluido el reintento con
+`--target-timeline=current`.
 
 > **Destructivo:** sobrescribe el volumen `pgdata` de producción. Antes,
-> haga el `vzdump` del recuadro inicial y ensaye la misma hora objetivo con
-> `restore-test.sh --target`, que no toca producción.
+> haga el `vzdump` protegido del recuadro inicial y ensaye la misma hora
+> objetivo con `restore-test.sh --target`, que no toca producción.
 
 ```
 $ cd /opt/veta/deploy
@@ -774,44 +953,102 @@ $ sudo docker compose stop caddy veta db
 $ sudo docker compose run --rm --no-deps db \
     pgbackrest --stanza=veta --delta --type=time "--target=2026-12-19 14:30:00-05" \
     --target-action=promote restore
-$ sudo docker compose up -d
+$ sudo ./scripts/up.sh
 $ sudo docker compose logs db | tail -20            # "waiting for recovery to finish" y luego listo
 $ sudo ./scripts/backup.sh full                     # nueva línea de tiempo: respaldo completo inmediato
 ```
 
-- Para volver a un respaldo concreto en lugar de una hora, use
-  `--set=<ETIQUETA> --type=immediate --target-action=promote`, por ejemplo
+- **Volver a un respaldo concreto** en lugar de una hora: use
+  `--set=<ETIQUETA> --type=immediate --target-action=promote`. Por ejemplo,
   la etiqueta previa a una actualización que imprime `upgrade.sh`.
-- La entrada del contenedor `db` espera a que termine la recuperación y
-  ascienda la base antes de aceptar conexiones. `migrate` vuelve a correr y
-  no hace nada si el esquema ya está al día.
+- **Arranque de `db`:** la entrada del contenedor espera a que termine la
+  recuperación y ascienda la base antes de aceptar conexiones. `migrate`
+  vuelve a correr y no hace nada si el esquema ya está al día. Si la
+  recuperación dura más que la ventana del *healthcheck*, vuelva a ejecutar
+  `up.sh` cuando termine.
 
-**Rollback:** si el resultado no es el esperado, repita con otra hora
-objetivo: el repositorio no cambia al restaurar. Si el repositorio también
-está dañado, use el `vzdump` del recuadro inicial (11.1).
+**Rollback o reintento con otra hora.** Al ascender, la restauración crea una
+**nueva línea de tiempo** (por ejemplo la 2), y esa línea se archiva en el
+repositorio. Por defecto, una segunda restauración sigue la línea **más
+reciente**. Si el objetivo nuevo es posterior al punto donde se ramificó la
+primera restauración, el resultado no incluiría los cambios que sí existían
+en la línea original. Lo comprobamos así: con una restauración previa a T1, un
+reintento a T2 devolvió los datos de T1.
+
+Para reintentar sobre la línea original (la del respaldo), agregue
+`--target-timeline=current` al ensayo y a la restauración:
+
+```
+$ sudo ./scripts/restore-test.sh --target "2026-12-19 14:45:00-05" --target-timeline current
+$ sudo docker compose stop caddy veta db
+$ sudo docker compose run --rm --no-deps db \
+    pgbackrest --stanza=veta --delta --type=time "--target=2026-12-19 14:45:00-05" \
+    --target-timeline=current --target-action=promote restore
+$ sudo ./scripts/up.sh
+```
+
+Si no está seguro de en qué línea están los datos que busca, restaure primero
+el `vzdump` protegido del recuadro inicial (11.1). Así vuelve al estado
+exacto previo a la primera restauración. Si el repositorio también está
+dañado, use ese mismo `vzdump`.
 
 ## 12. Actualizar Veta
 
 ```
 $ cd /opt/veta && sudo git fetch --tags && sudo git checkout <vNUEVA>
-$ cd deploy && sudo docker compose build          # o: imagen ya publicada
-$ sudo ./scripts/upgrade.sh --no-pull <vNUEVA>     # sin --no-pull si la imagen viene del registro
+$ sudo /opt/veta/deploy/scripts/upgrade.sh <vNUEVA>
 ```
 
 `upgrade.sh` hace esto:
 
-1. Guarda la versión actual en `deploy/.previous-version`.
-2. Hace `backup.sh full`.
-3. Hace `pull` (si no se usa `--no-pull`), `migrate up`, `up -d` y el health
-   check.
+1. **Comprueba que la imagen actual exista**, `<VETA_IMAGE>:<versión actual>`.
+   Es la imagen a la que se vuelve si algo falla. Si no existe, se detiene
+   sin cambiar nada.
+2. **Construye** la imagen nueva desde el código ya actualizado con
+   `git checkout`, con la etiqueta `<vNUEVA>`. Con `--pull`, la descarga del
+   registro; con `--local`, usa una imagen ya cargada (`docker load`). En
+   ningún caso toca la imagen anterior.
+3. **Hace `backup.sh full`** e imprime la etiqueta del respaldo.
+4. **Cambia la versión en `.env`** (la anterior queda en
+   `deploy/.previous-version`) y ejecuta `migrate up`, `up -d` y los health
+   checks.
 
-Si algo falla, vuelve a la imagen anterior e imprime la etiqueta del
-respaldo previo. Las migraciones **no** se deshacen con `down`: si la versión
-anterior no funciona con el esquema nuevo, restaure ese respaldo como en 11.2
+Si algo falla o se interrumpe (Ctrl-C) después de cambiar `.env`, el
+script hace lo siguiente:
+- vuelve a poner en `.env` la versión de `.previous-version`;
+- levanta esa imagen;
+- imprime la etiqueta del respaldo previo y sale con error.
+
+Las migraciones **no** se deshacen con `down`. Si la versión anterior no
+funciona con el esquema nuevo, restaure ese respaldo como en 11.2
 (`--set=<ETIQUETA> --type=immediate`).
 
 `veta migrate up` es seguro aunque dos procesos lo ejecuten a la vez: un
 *advisory lock* de PostgreSQL los serializa.
+
+## 13. Actualizaciones de seguridad de la imagen `db`
+
+`unattended-upgrades` actualiza la VM, pero no el contenido de las imágenes.
+Una vez al mes, y cuando Ubuntu publique un aviso de seguridad de PostgreSQL
+o de OpenSSL, reconstruya la imagen `db` desde una base Ubuntu actualizada:
+
+```
+$ cd /opt/veta/deploy
+$ sudo ./scripts/backup.sh full                                  # respaldo previo
+$ sudo docker compose build --pull --no-cache db
+$ sudo docker compose run --rm --no-deps --entrypoint postgres db --version   # versión nueva
+$ sudo ./scripts/up.sh                                           # recrea db con la imagen nueva
+$ sudo ./scripts/backup-check.sh
+```
+
+Se reinicia solo el contenedor `db`, y Veta pierde la conexión unos
+segundos. Si Ubuntu cambiara la versión mayor de PostgreSQL, no se
+actualiza así: se necesita `pg_upgrade` o un volcado y una restauración.
+Esta imagen fija `postgresql-18`, así que la reconstrucción no cambia de
+versión mayor.
+
+Para la imagen de Veta (Go en `distroless`), reconstruya con la próxima
+versión, mediante `upgrade.sh`.
 
 ---
 
@@ -862,9 +1099,9 @@ instalarla en todos los equipos.
 
 | Síntoma | Diagnóstico | Solución |
 |---|---|---|
-| `docker compose up` dice `required variable VETA_BIND_IP_TS is missing` | falta `VETA_BIND_IP_TS` en `.env` | complétela con `tailscale ip -4` |
-| Caddy no arranca: `cannot assign requested address` | la IP de Tailscale no existía cuando subió Docker | revise el sysctl del paso 4.3; `sudo docker compose up -d caddy` |
-| `migrate` termina con error y `veta` no arranca | `sudo docker compose logs migrate` | corrija la causa; `sudo docker compose up -d` vuelve a correr `migrate` |
+| `up.sh` dice `VETA_BIND_IP_TS is not set`, `placeholders left` o `has mode` | `.env` incompleto o con permisos abiertos | complete los valores; `sudo chmod 600 deploy/.env` |
+| Caddy no arranca: `cannot assign requested address` | la IP de Tailscale no existía cuando subió Docker | revise el sysctl del paso 4.3; `sudo deploy/scripts/up.sh` |
+| `migrate` termina con error y `veta` no arranca | `sudo docker compose logs migrate` | corrija la causa; `sudo deploy/scripts/up.sh` vuelve a correr `migrate` |
 | `migrate` espera "failed to acquire lock" | otro `migrate up` tiene el *advisory lock* | espere (reintenta hasta 5 min); revise `SELECT * FROM pg_locks WHERE locktype='advisory'` |
 | `backup.sh` falla en `verify` | `sudo docker compose exec db pgbackrest --stanza=veta verify --output=text --verbose` | revise los archivos marcados; haga un `full` nuevo |
 | `archive-push` falla (WAL se acumula en `pgdata/pg_wal`) | `sudo docker compose exec db pgbackrest --stanza=veta check` | revise espacio (`df -h`) y el log de `db`; mientras el archivado falle, PostgreSQL no borra los WAL |
@@ -872,6 +1109,9 @@ instalarla en todos los equipos.
 | Navegador: "conexión no privada" | raíz de Caddy no instalada o nombre distinto de `VETA_HOSTNAME` | instale la raíz; entre siempre por `veta.supellex.lan` |
 | Peticiones rechazadas con 403 desde el navegador | el `Origin` no coincide con `VETA_BASE_URL` | use el nombre de `VETA_HOSTNAME`, no la IP |
 | `zfs01.sp` por encima del 80 % | `zpool list zfs01.sp` | libere espacio o mueva el disco: `qm disk move <VMID> scsi0 freespace.sp --format qcow2 --delete 1` (verificar) |
+| Llega una alerta `veta-backup…FAILED` | `journalctl -u veta-backup.service -u veta-backup-check.service -n 50` | corrija la causa y ejecute `sudo systemctl start veta-backup.service` o `veta-backup-check.service` hasta que pase |
+| `upgrade.sh` dice `rollback image … is not present locally` | la imagen de la versión actual se borró (`docker image prune`) | reconstrúyala: `git checkout <versión actual> && sudo docker compose build veta`, luego vuelva a la nueva |
+| `restore-test.sh` dice `not enough free space` | el disco de Docker no tiene espacio para la copia de prueba | libere espacio (`docker system df`) o amplíe el disco |
 | El `vzdump` tarda horas | primer respaldo completo por la VPN | normal la primera vez; luego es incremental. Si la VM se apaga, el *dirty bitmap* se pierde y el siguiente vuelve a leer todo el disco (solo envía lo que cambió) |
 
 ## Rollback (resumen)
@@ -879,8 +1119,9 @@ instalarla en todos los equipos.
 | Cambio | Cómo volver |
 |---|---|
 | Firewall (paso 3) | `enable: 0` en `cluster.fw` / `<VMID>.fw`, o restaurar `/root/firewall.bak.*` |
-| Actualización de Veta | automático en `upgrade.sh`; manual: `VETA_VERSION=$(cat deploy/.previous-version)` en `.env` y `sudo docker compose up -d`; datos: 11.2 con `--set` |
-| Datos de PostgreSQL | 11.2 a una hora anterior |
-| VM completa | 11.1 desde pbs03, o desde pbs01 si pbs03 no está |
-| Trabajo `vzdump` | `pvesh delete /cluster/backup/veta-pbs03` |
-| *Sync job* | `proxmox-backup-manager sync-job remove pbs03-a-pbs01` |
+| Actualización de Veta | automático en `upgrade.sh`; manual: poner `VETA_VERSION=$(cat deploy/.previous-version)` en `.env` y `sudo deploy/scripts/up.sh`; datos: 11.2 con `--set` |
+| Datos de PostgreSQL | 11.2 a una hora anterior (con `--target-timeline=current` si ya hubo una restauración) o el `vzdump` protegido |
+| VM completa | 11.1 desde `pbs03-veta.sp`, o desde pbs01 (namespace `veta`) si pbs03 no está |
+| Trabajo `vzdump` | `pvesh delete /cluster/backup/veta-pbs03`; si excluyó a Veta de un trabajo existente, quite el VMID de su `exclude` |
+| Almacenamiento `pbs03-veta.sp` | `pvesm remove pbs03-veta.sp` (**borra el archivo de clave**: guárdelo antes) |
+| *Sync job* / *prune* / *verify* | `proxmox-backup-manager sync-job remove pbs03-veta-a-pbs01` (en pbs01); `prune-job remove veta-retencion`, `verify-job remove veta-verify` |

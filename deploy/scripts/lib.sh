@@ -5,12 +5,18 @@
 #   VETA_ENV_FILE         env file for compose (default: deploy/.env)
 #   COMPOSE_FILE          compose file(s), colon-separated (default: deploy/docker-compose.yml)
 #   COMPOSE_PROJECT_NAME  compose project (default: "veta", from the compose file)
+#   VETA_STATE_DIR        where .previous-version and .backup-check-state live (default: deploy/)
 
 DEPLOY_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 ENV_FILE=${VETA_ENV_FILE:-$DEPLOY_DIR/.env}
 export COMPOSE_FILE=${COMPOSE_FILE:-$DEPLOY_DIR/docker-compose.yml}
+# shellcheck disable=SC2034
+STATE_DIR=${VETA_STATE_DIR:-$DEPLOY_DIR}
 # shellcheck disable=SC2034 # used by the scripts that source this file
 STANZA=veta
+# Compose project name of the production stack (name: in docker-compose.yml).
+# shellcheck disable=SC2034
+PRODUCTION_PROJECT=veta
 
 log() { printf '==> %s\n' "$*" >&2; }
 die() {
@@ -32,11 +38,22 @@ check_bind_ip() {
 	esac
 }
 
+# require_tools TOOL... fails unless every tool is on PATH.
+require_tools() {
+	local t
+	for t in "$@"; do
+		command -v "$t" >/dev/null 2>&1 || die "$t is not installed (sudo apt install $t)"
+	done
+}
+
 # preflight checks the tools and settings every script needs.
 preflight() {
-	command -v docker >/dev/null 2>&1 || die "docker is not installed"
+	require_tools docker jq
 	docker compose version >/dev/null 2>&1 || die "the docker compose plugin (v2) is not installed"
 	[ -f "$ENV_FILE" ] || die "env file not found: $ENV_FILE (copy deploy/.env.example)"
+	local mode
+	mode=$(stat -c '%a' "$ENV_FILE")
+	[ "$mode" = 600 ] || die "$ENV_FILE has mode $mode; it holds secrets: chmod 600 $ENV_FILE"
 	if grep -n '=CHANGE_ME$' "$ENV_FILE" >&2; then
 		die "placeholders left in $ENV_FILE (lines above)"
 	fi
@@ -57,8 +74,26 @@ compose() {
 	docker compose --project-directory "$DEPLOY_DIR" --env-file "$ENV_FILE" "$@"
 }
 
+# pgbr ARGS... runs pgbackrest for the stanza inside the running db service.
+pgbr() {
+	compose exec -T db pgbackrest --stanza="$STANZA" "$@"
+}
+
+# pgbr_info_json prints `pgbackrest info --output=json` for the stanza.
+pgbr_info_json() {
+	pgbr info --output=json
+}
+
+# last_backup FIELD [TYPE] prints a field of the newest backup (optionally
+# of one type: full, diff, incr) from pgbr_info_json on stdin. FIELD is a jq
+# path below the backup object, e.g. .label or .timestamp.stop.
+last_backup() {
+	jq -r --arg type "${2:-}" \
+		"[.[0].backup[] | select(\$type == \"\" or .type == \$type)] | last | if . == null then empty else $1 end"
+}
+
 # wait_healthy SERVICE TIMEOUT_SECONDS waits for the service's container
-# health check to report healthy.
+# health check to report healthy; it gives up at once on "unhealthy".
 wait_healthy() {
 	local service=$1 timeout=$2 id status=""
 	local deadline=$((SECONDS + timeout))
@@ -67,6 +102,7 @@ wait_healthy() {
 		if [ -n "$id" ]; then
 			status=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$id" 2>/dev/null || true)
 			[ "$status" = healthy ] && return 0
+			[ "$status" = unhealthy ] && break
 		fi
 		sleep 2
 	done

@@ -23,15 +23,16 @@ preflight
 [ -n "$(compose ps -q --status running db)" ] || die "the db service is not running"
 
 log "pgbackrest backup --type=$type"
-compose exec -T db pgbackrest --stanza="$STANZA" backup --type="$type"
+pgbr backup --type="$type"
 
 # verify reports problems in its output but exits 0, so check the status.
 log "pgbackrest verify"
-out=$(compose exec -T db pgbackrest --stanza="$STANZA" verify --output=text --verbose)
+out=$(pgbr verify --output=text --verbose)
 printf '%s\n' "$out"
 if ! grep -q 'status: ok' <<<"$out" || grep -q 'status: error' <<<"$out"; then
 	die "pgbackrest verify did not report status: ok"
 fi
 
-compose exec -T db pgbackrest --stanza="$STANZA" info
-log "backup $type OK"
+pgbr info
+label=$(pgbr_info_json | last_backup .label)
+log "backup $type OK: $label"

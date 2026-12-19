@@ -46,6 +46,9 @@ services:
       - pgdata:/var/lib/postgresql/data
       - pgbackrest-repo:/var/lib/pgbackrest
     networks: [backend]
+    # Runs as the unprivileged postgres user: it needs no capabilities.
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     shm_size: 256mb
     stop_grace_period: 60s
     healthcheck:
@@ -98,6 +101,13 @@ services:
     cap_drop: [ALL]
     cap_add: [NET_BIND_SERVICE]
     security_opt: ["no-new-privileges:true"]
+    # Plain-HTTP probe on a port that is never published (see Caddyfile).
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/healthz"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
     depends_on:
       veta:
         condition: service_healthy

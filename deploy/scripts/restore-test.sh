@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
-# restore-test.sh [--target "YYYY-MM-DD HH:MM:SS+00"]
+# restore-test.sh [--target "YYYY-MM-DD HH:MM:SS+00"] [--target-timeline current|N]
 #
 # Restores the latest pgBackRest backup (or the point in time given with
 # --target) into a throwaway PostgreSQL container and checks that users and
-# audit_log have rows. Prints RESTORE OK on success; exits non-zero on any
+# audit_log have rows. --target-timeline is passed to pgBackRest: after an
+# in-place point-in-time restore of production (which archives a new
+# timeline), use "current" to rehearse a later target on the timeline of the
+# backup instead of following the newest timeline. It first checks that the
+# Docker volume filesystem has room for the restore. Prints RESTORE OK on success; exits non-zero on any
 # failure. The container and its scratch volume are always removed.
 #
 # Production is never touched: the backup repository is mounted read-only,
@@ -15,16 +19,22 @@ set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 usage() {
-	echo "usage: $(basename "$0") [--target \"YYYY-MM-DD HH:MM:SS+00\"]" >&2
+	echo "usage: $(basename "$0") [--target \"YYYY-MM-DD HH:MM:SS+00\"] [--target-timeline current|N]" >&2
 	exit 2
 }
 
 target=""
+timeline=""
 while [ "$#" -gt 0 ]; do
 	case "$1" in
 	--target)
 		[ "$#" -ge 2 ] && [ -n "$2" ] || usage
 		target=$2
+		shift 2
+		;;
+	--target-timeline)
+		[ "$#" -ge 2 ] && [[ "$2" =~ ^(current|latest|[0-9]+)$ ]] || usage
+		timeline=$2
 		shift 2
 		;;
 	*) usage ;;
@@ -58,9 +68,21 @@ docker run -d --name "$name" --network none \
 	-v "$scratch:$pgdata" \
 	--entrypoint sleep "$image" infinity >/dev/null
 
+# Room for the restore: the scratch volume lives on Docker's filesystem.
+size=$(docker exec "$name" pgbackrest --stanza="$STANZA" info --output=json | last_backup .info.size)
+[ -n "$size" ] || die "the repository has no backup to restore"
+root_dir=$(docker info -f '{{.DockerRootDir}}')
+avail=$(df --output=avail -B1 "$root_dir" | tail -n 1 | tr -d ' ')
+need=$((size + size / 5 + 1073741824)) # database size + 20 % (WAL replay) + 1 GiB
+log "database size $((size / 1048576)) MiB, free on $root_dir $((avail / 1048576)) MiB"
+[ "$avail" -ge "$need" ] || die "not enough free space on $root_dir: need $((need / 1048576)) MiB"
+
 restore_args=(--stanza="$STANZA" restore --archive-mode=off)
 if [ -n "$target" ]; then
 	restore_args+=(--type=time "--target=$target" --target-action=promote)
+fi
+if [ -n "$timeline" ]; then
+	restore_args+=("--target-timeline=$timeline")
 fi
 docker exec "$name" pgbackrest "${restore_args[@]}"
 

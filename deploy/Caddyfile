@@ -35,3 +35,8 @@
 		format json
 	}
 }
+
+# Container health check only: port 8081 is not published.
+http://:8081 {
+	respond /healthz "ok" 200
+}

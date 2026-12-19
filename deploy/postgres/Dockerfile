@@ -8,12 +8,12 @@
 # live in /usr/lib/postgresql/18/bin. The server runs as the unprivileged
 # `postgres` user.
 #
-# Behind a TLS-intercepting proxy only (never needed in production), pass the
-# proxy as the standard HTTPS_PROXY build arg and its CA as a build secret
-# (--secret id=build_ca,src=ca.pem): apt then uses HTTPS with that CA for this
-# build step only; nothing of it remains in the image.
+# UBUNTU_IMAGE exists only so that a test harness can substitute an
+# equivalent image (deploy/scripts/smoke.sh behind a TLS-intercepting proxy);
+# production uses the default.
+ARG UBUNTU_IMAGE=ubuntu:26.04
 
-FROM ubuntu:26.04
+FROM ${UBUNTU_IMAGE}
 
 ARG DEBIAN_FRONTEND=noninteractive
 ENV PG_MAJOR=18
@@ -23,20 +23,11 @@ ENV PATH=/usr/lib/postgresql/${PG_MAJOR}/bin:$PATH \
 
 # postgresql-common would create a "main" cluster on install: Veta's
 # entrypoint creates its own in PGDATA instead.
-RUN --mount=type=secret,id=build_ca,mode=0444 \
-    set -eu; \
+RUN set -eu; \
     mkdir -p /etc/postgresql-common/createcluster.d; \
     echo 'create_main_cluster = false' > /etc/postgresql-common/createcluster.d/00-veta.conf; \
-    if [ -s /run/secrets/build_ca ]; then \
-        echo 'Acquire::https::CAInfo "/run/secrets/build_ca";' > /etc/apt/apt.conf.d/99build-ca; \
-        sed -i 's|http://|https://|g' /etc/apt/sources.list.d/ubuntu.sources; \
-    fi; \
     apt-get update; \
     apt-get install -y --no-install-recommends "postgresql-${PG_MAJOR}" pgbackrest; \
-    if [ -f /etc/apt/apt.conf.d/99build-ca ]; then \
-        rm /etc/apt/apt.conf.d/99build-ca; \
-        sed -i 's|https://|http://|g' /etc/apt/sources.list.d/ubuntu.sources; \
-    fi; \
     rm -rf /var/lib/apt/lists/*; \
     postgres --version; pgbackrest version
 

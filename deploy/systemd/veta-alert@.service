@@ -1,0 +1,11 @@
+# Alert for a failed Veta unit: started by OnFailure=veta-alert@%n.service in
+# veta-backup.service and veta-backup-check.service; %i is the failed unit.
+# deploy/scripts/alert.sh writes to the journal (tag veta-alert) and, when
+# VETA_ALERT_WEBHOOK is set in deploy/.env, POSTs to it.
+#   Test: sudo systemctl start veta-alert@prueba.service
+[Unit]
+Description=Veta alert for %i
+
+[Service]
+Type=oneshot
+ExecStart=/opt/veta/deploy/scripts/alert.sh %i

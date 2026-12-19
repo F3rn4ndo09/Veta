@@ -8,3 +8,4 @@ internal/web/dist/*
 *.test
 *.out
 /deploy/.previous-version
+/deploy/.backup-check-state

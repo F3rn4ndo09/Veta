@@ -1,0 +1,14 @@
+# Daily health check of the pgBackRest setup (deploy/scripts/backup-check.sh):
+# pgbackrest check, age of the newest backup (< 36 h) and WAL archiving
+# failures. Triggered by veta-backup-check.timer; a failure starts
+# veta-alert@veta-backup-check.service.service.
+[Unit]
+Description=Veta backup health check
+Wants=docker.service
+After=docker.service veta-backup.service
+OnFailure=veta-alert@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/veta/deploy/scripts/backup-check.sh
+TimeoutStartSec=15min
