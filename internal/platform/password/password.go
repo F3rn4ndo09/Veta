@@ -1,5 +1,6 @@
-// Package auth implements password hashing, password policy, sessions and 2FA.
-package auth
+// Package password implements Argon2id hashing and the password policy.
+// It is separate from auth so that users can use it without an import cycle.
+package password
 
 import (
 	"crypto/rand"

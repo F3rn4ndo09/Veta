@@ -12,16 +12,25 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/f3rn4ndo09/veta/internal/platform/auth"
 	"github.com/f3rn4ndo09/veta/internal/platform/config"
+	"github.com/f3rn4ndo09/veta/internal/platform/db"
 	"github.com/f3rn4ndo09/veta/internal/platform/httpx"
+	"github.com/f3rn4ndo09/veta/internal/platform/users"
 )
 
 const shutdownGrace = 15 * time.Second
 
 // buildMux wires every route of the application. Each task registers its
 // own routes here.
-func buildMux() *http.ServeMux {
+func buildMux(cfg config.Config, pool *pgxpool.Pool) *http.ServeMux {
 	mux := http.NewServeMux()
+	us := users.NewService(pool)
+	sessions := auth.NewSessions(pool, cfg.SessionIdleTimeout, cfg.SessionAbsoluteTimeout, nil)
+	authn := auth.NewAuthenticator(pool, us, sessions, nil)
+	auth.NewHandler(authn, sessions, us, auth.HandlerConfig{BaseURL: cfg.BaseURL, TrustedProxies: cfg.TrustedProxies}).Register(mux)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
@@ -41,12 +50,19 @@ func runServe(args []string) int {
 	}
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 
-	srv := httpx.NewServer(cfg, logger, func(mux *http.ServeMux) {
-		mux.Handle("/", buildMux())
-	})
-
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	pool, err := db.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "database error:", err)
+		return 1
+	}
+	defer pool.Close()
+
+	srv := httpx.NewServer(cfg, logger, func(mux *http.ServeMux) {
+		mux.Handle("/", buildMux(cfg, pool))
+	})
 
 	errCh := make(chan error, 1)
 	go func() {

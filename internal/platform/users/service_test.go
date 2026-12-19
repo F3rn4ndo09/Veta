@@ -10,8 +10,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/f3rn4ndo09/veta/internal/platform/audit"
-	"github.com/f3rn4ndo09/veta/internal/platform/auth"
 	"github.com/f3rn4ndo09/veta/internal/platform/db/testdb"
+	"github.com/f3rn4ndo09/veta/internal/platform/password"
 	"github.com/f3rn4ndo09/veta/internal/platform/users"
 )
 
@@ -38,7 +38,7 @@ func TestCreate_NormalizesEmailAndAudits(t *testing.T) {
 	if err != nil || got.ID != u.ID {
 		t.Fatalf("GetByEmail = %+v, %v", got, err)
 	}
-	ok, _, err := auth.VerifyPassword(goodPw, got.PasswordHash)
+	ok, _, err := password.VerifyPassword(goodPw, got.PasswordHash)
 	if err != nil || !ok {
 		t.Fatalf("stored hash does not verify: %v", err)
 	}
@@ -126,7 +126,7 @@ func TestGetListSetActiveSetPassword(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ = svc.Get(ctx, a.ID)
-	if ok, _, _ := auth.VerifyPassword("Otra-Clave-Larga-99", got.PasswordHash); !ok {
+	if ok, _, _ := password.VerifyPassword("Otra-Clave-Larga-99", got.PasswordHash); !ok {
 		t.Error("new password does not verify")
 	}
 

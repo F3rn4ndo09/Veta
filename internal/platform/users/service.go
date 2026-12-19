@@ -16,8 +16,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/f3rn4ndo09/veta/internal/platform/audit"
-	"github.com/f3rn4ndo09/veta/internal/platform/auth"
 	"github.com/f3rn4ndo09/veta/internal/platform/db"
+	"github.com/f3rn4ndo09/veta/internal/platform/password"
 	"github.com/f3rn4ndo09/veta/internal/platform/users/dbq"
 )
 
@@ -83,10 +83,10 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (User, error) {
 	if name == "" {
 		return User{}, errors.New("el nombre es obligatorio")
 	}
-	if err := auth.ValidatePasswordPolicy(in.Password, email); err != nil {
+	if err := password.ValidatePasswordPolicy(in.Password, email); err != nil {
 		return User{}, err
 	}
-	hash, err := auth.HashPassword(in.Password)
+	hash, err := password.HashPassword(in.Password)
 	if err != nil {
 		return User{}, err
 	}
@@ -169,10 +169,10 @@ func (s *Service) SetPassword(ctx context.Context, id uuid.UUID, pw string) erro
 	if err != nil {
 		return err
 	}
-	if err := auth.ValidatePasswordPolicy(pw, cur.Email); err != nil {
+	if err := password.ValidatePasswordPolicy(pw, cur.Email); err != nil {
 		return err
 	}
-	hash, err := auth.HashPassword(pw)
+	hash, err := password.HashPassword(pw)
 	if err != nil {
 		return err
 	}

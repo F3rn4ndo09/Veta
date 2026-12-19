@@ -1,0 +1,257 @@
+package auth
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/google/uuid"
+
+	"github.com/f3rn4ndo09/veta/internal/platform/audit"
+	"github.com/f3rn4ndo09/veta/internal/platform/httpx"
+	"github.com/f3rn4ndo09/veta/internal/platform/users"
+)
+
+const (
+	cookieName   = "veta_session"
+	maxLoginBody = 16 << 10
+	mfaPrefix    = "/api/v1/auth/mfa/"
+	logoutPath   = "/api/v1/auth/logout"
+)
+
+const (
+	msgInvalid  = "Correo o contraseña incorrectos"
+	msgLocked   = "Cuenta bloqueada temporalmente. Intente más tarde."
+	msgInternal = "Error interno. Intente de nuevo."
+	msgBadReq   = "Solicitud inválida"
+	msgNoAuth   = "No autenticado"
+	msgCSRF     = "Origen no permitido"
+)
+
+type ctxKey int
+
+const (
+	userKey ctxKey = iota
+	sessionKey
+	tokenKey
+)
+
+// CurrentUser returns the authenticated user set by Middleware.
+func CurrentUser(ctx context.Context) (users.User, bool) {
+	u, ok := ctx.Value(userKey).(users.User)
+	return u, ok
+}
+
+// CurrentSession returns the session set by Middleware.
+func CurrentSession(ctx context.Context) (Session, bool) {
+	s, ok := ctx.Value(sessionKey).(Session)
+	return s, ok
+}
+
+// UserGetter loads a user by id (satisfied by *users.Service).
+type UserGetter interface {
+	Get(ctx context.Context, id uuid.UUID) (users.User, error)
+}
+
+// Middleware authenticates requests from the session cookie. It answers 401
+// for a missing, expired or revoked session, an inactive user, or a session
+// still waiting for its second factor (except under /api/v1/auth/mfa/ and
+// logout). Valid requests get the user and an audit actor in the context, so
+// downstream writes are attributed. Permissions are never cached here.
+func Middleware(sessions *Sessions, ug UserGetter, trusted []*net.IPNet) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			c, err := r.Cookie(cookieName)
+			if err != nil || c.Value == "" {
+				unauthorized(w)
+				return
+			}
+			sess, err := sessions.Lookup(r.Context(), c.Value)
+			if errors.Is(err, ErrSessionInvalid) {
+				clearCookie(w)
+				unauthorized(w)
+				return
+			}
+			if err != nil {
+				internalError(w, r, err)
+				return
+			}
+			u, err := ug.Get(r.Context(), sess.UserID)
+			if err != nil && !errors.Is(err, users.ErrNotFound) {
+				internalError(w, r, err)
+				return
+			}
+			if err != nil || !u.Active {
+				_ = sessions.Revoke(r.Context(), c.Value)
+				clearCookie(w)
+				unauthorized(w)
+				return
+			}
+			if sess.MFAPending && !strings.HasPrefix(r.URL.Path, mfaPrefix) && r.URL.Path != logoutPath {
+				unauthorized(w)
+				return
+			}
+			ctx := context.WithValue(r.Context(), userKey, u)
+			ctx = context.WithValue(ctx, sessionKey, sess)
+			ctx = context.WithValue(ctx, tokenKey, c.Value)
+			uid := u.ID
+			ctx = audit.WithActor(ctx, audit.Actor{
+				UserID: &uid, IP: httpx.ClientIP(r, trusted), UserAgent: r.UserAgent(), RequestID: httpx.RequestIDFrom(r.Context()),
+			})
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
+}
+
+// CSRFGuard rejects state-changing requests (anything but GET, HEAD and
+// OPTIONS) whose Origin header is missing or differs from baseURL's origin.
+func CSRFGuard(baseURL string) func(http.Handler) http.Handler {
+	want := originOf(baseURL)
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.Method {
+			case http.MethodGet, http.MethodHead, http.MethodOptions:
+				next.ServeHTTP(w, r)
+				return
+			}
+			if want == "" || originOf(r.Header.Get("Origin")) != want {
+				httpx.WriteError(w, http.StatusForbidden, "csrf", msgCSRF)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// originOf reduces a URL to "scheme://host[:port]", lowercase; "" if it has
+// no usable origin (e.g. Origin: null).
+func originOf(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	return strings.ToLower(u.Scheme + "://" + u.Host)
+}
+
+// HandlerConfig configures the HTTP layer.
+type HandlerConfig struct {
+	BaseURL        string
+	TrustedProxies []*net.IPNet
+}
+
+// Handler serves the /api/v1/auth routes.
+type Handler struct {
+	auth     *Authenticator
+	sessions *Sessions
+	users    UserGetter
+	cfg      HandlerConfig
+}
+
+// NewHandler returns the auth HTTP handler.
+func NewHandler(a *Authenticator, s *Sessions, ug UserGetter, cfg HandlerConfig) *Handler {
+	return &Handler{auth: a, sessions: s, users: ug, cfg: cfg}
+}
+
+// Middleware returns the authentication middleware bound to this handler's
+// dependencies, for protecting other routes.
+func (h *Handler) Middleware() func(http.Handler) http.Handler {
+	return Middleware(h.sessions, h.users, h.cfg.TrustedProxies)
+}
+
+// Register mounts login, logout and me on mux.
+func (h *Handler) Register(mux *http.ServeMux) {
+	csrf := CSRFGuard(h.cfg.BaseURL)
+	protect := func(f http.HandlerFunc) http.Handler { return csrf(h.Middleware()(f)) }
+	mux.Handle("POST /api/v1/auth/login", csrf(http.HandlerFunc(h.login)))
+	mux.Handle("POST "+logoutPath, protect(h.logout))
+	mux.Handle("GET /api/v1/auth/me", protect(h.me))
+}
+
+type userDTO struct {
+	ID          uuid.UUID `json:"id"`
+	Email       string    `json:"email"`
+	FullName    string    `json:"full_name"`
+	TOTPEnabled bool      `json:"totp_enabled"`
+}
+
+func toDTO(u users.User) userDTO {
+	return userDTO{ID: u.ID, Email: u.Email, FullName: u.FullName, TOTPEnabled: u.TOTPEnabled}
+}
+
+func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxLoginBody)
+	var in struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	dec := json.NewDecoder(r.Body)
+	if err := dec.Decode(&in); err != nil || dec.More() {
+		httpx.WriteError(w, http.StatusBadRequest, "bad_request", msgBadReq)
+		return
+	}
+	ip := httpx.ClientIP(r, h.cfg.TrustedProxies)
+	ctx := audit.WithActor(r.Context(), audit.Actor{IP: ip, UserAgent: r.UserAgent(), RequestID: httpx.RequestIDFrom(r.Context())})
+	res, err := h.auth.Login(ctx, in.Email, in.Password, ip, r.UserAgent())
+	switch {
+	case errors.Is(err, ErrInvalidCredentials):
+		httpx.WriteError(w, http.StatusUnauthorized, "invalid_credentials", msgInvalid)
+		return
+	case errors.Is(err, ErrLocked):
+		httpx.WriteError(w, http.StatusTooManyRequests, "account_locked", msgLocked)
+		return
+	case err != nil:
+		internalError(w, r, err)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name: cookieName, Value: res.Token, Path: "/", MaxAge: int(h.sessions.Lifetime().Seconds()),
+		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"mfa_required": res.MFARequired, "user": toDTO(res.User)})
+}
+
+func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
+	token, _ := r.Context().Value(tokenKey).(string)
+	if err := h.auth.Logout(r.Context(), token); err != nil {
+		internalError(w, r, err)
+		return
+	}
+	clearCookie(w)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
+	u, ok := CurrentUser(r.Context())
+	if !ok {
+		unauthorized(w)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"user": toDTO(u)})
+}
+
+func clearCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name: cookieName, Value: "", Path: "/", MaxAge: -1,
+		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
+	})
+}
+
+func unauthorized(w http.ResponseWriter) {
+	httpx.WriteError(w, http.StatusUnauthorized, "unauthenticated", msgNoAuth)
+}
+
+func internalError(w http.ResponseWriter, r *http.Request, err error) {
+	slog.Error("auth request failed", "err", err, "request_id", httpx.RequestIDFrom(r.Context()), "path", r.URL.Path)
+	httpx.WriteError(w, http.StatusInternalServerError, "internal", msgInternal)
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}

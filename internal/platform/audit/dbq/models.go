@@ -25,6 +25,18 @@ type AuditLog struct {
 	After     []byte
 }
 
+type Session struct {
+	ID         uuid.UUID
+	TokenHash  []byte
+	UserID     uuid.UUID
+	MfaPending bool
+	CreatedAt  pgtype.Timestamptz
+	LastSeenAt pgtype.Timestamptz
+	ExpiresAt  pgtype.Timestamptz
+	Ip         *netip.Addr
+	UserAgent  string
+}
+
 type User struct {
 	ID           uuid.UUID
 	Email        string
