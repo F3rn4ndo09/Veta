@@ -46,6 +46,16 @@ type RolePermission struct {
 	Permission string
 }
 
+type Sede struct {
+	ID            uuid.UUID
+	Code          string
+	Name          string
+	MunicipioDane string
+	Address       string
+	Phone         pgtype.Text
+	Active        bool
+}
+
 type Session struct {
 	ID         uuid.UUID
 	TokenHash  []byte

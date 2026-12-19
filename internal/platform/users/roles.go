@@ -138,6 +138,15 @@ func resolveRoles(ctx context.Context, q *dbq.Queries, in []AssignmentInput) ([]
 		if role.Key == AdminRoleKey && a.SedeID != nil {
 			return nil, invalid("el rol de administrador del sistema no admite alcance por sede")
 		}
+		if a.SedeID != nil {
+			ok, err := q.SedeExists(ctx, *a.SedeID)
+			if err != nil {
+				return nil, fmt.Errorf("users: check sede: %w", err)
+			}
+			if !ok {
+				return nil, invalid("la sede indicada no existe")
+			}
+		}
 		k := key{role: role.ID, all: a.SedeID == nil}
 		if a.SedeID != nil {
 			k.sede = *a.SedeID

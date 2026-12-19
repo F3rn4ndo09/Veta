@@ -264,7 +264,7 @@ func TestEscalation_SedeScope(t *testing.T) {
 	ack := s.login(s.user("admin_sistema"))
 	s.grant(ack, "compras", `"sistema.usuarios.editar","core.terceros.ver"`)
 	s.grant(ack, "disenador", `"core.terceros.ver"`)
-	baq, bog := uuid.New(), uuid.New()
+	baq, bog := testdb.SedeID(t, s.pool, "BAQ"), testdb.SedeID(t, s.pool, "BOG")
 	op := s.user()
 	if err := s.us.SetRoles(context.Background(), op.ID, []users.AssignmentInput{{RoleKey: "compras", SedeID: &baq}}); err != nil {
 		t.Fatal(err)
@@ -302,7 +302,7 @@ func TestEscalation_RolePermissionsNeedGlobalGrant(t *testing.T) {
 	s := newStack(t)
 	ack := s.login(s.user("admin_sistema"))
 	s.grant(ack, "compras", `"sistema.roles.editar","core.terceros.ver"`)
-	baq := uuid.New()
+	baq := testdb.SedeID(t, s.pool, "BAQ")
 	op := s.user()
 	if err := s.us.SetRoles(context.Background(), op.ID, []users.AssignmentInput{{RoleKey: "compras", SedeID: &baq}}); err != nil {
 		t.Fatal(err)
@@ -613,7 +613,7 @@ func TestMFA_RequiredRoleForcesEnrollment(t *testing.T) {
 func TestAuthMe_IncludesPermissionsAndSedes(t *testing.T) {
 	s := newStack(t)
 	u := s.user()
-	baq := uuid.New()
+	baq := testdb.SedeID(t, s.pool, "BAQ")
 	if err := s.us.SetRoles(context.Background(), u.ID, []users.AssignmentInput{{RoleKey: "asesor_comercial", SedeID: &baq}}); err != nil {
 		t.Fatal(err)
 	}
@@ -681,5 +681,22 @@ func TestPermissionConstantsMatchCatalog(t *testing.T) {
 	if users.PermVer != string(rbac.UsuariosVer) || users.PermCrear != string(rbac.UsuariosCrear) ||
 		users.PermEditar != string(rbac.UsuariosEditar) || users.PermDesactivar != string(rbac.UsuariosDesactivar) {
 		t.Error("users permission constants differ from rbac constants")
+	}
+}
+
+func TestSetRoles_UnknownSede(t *testing.T) {
+	s := newStack(t)
+	ack := s.login(s.user("admin_sistema"))
+	target := s.user()
+	body := `{"roles":[{"role_key":"compras","sede_id":"` + uuid.NewString() + `"}]}`
+	rec := s.do("POST", "/api/v1/users/"+target.ID.String()+"/roles", body, ack)
+	if rec.Code != 400 || code(t, rec) != "invalid_request" {
+		t.Fatalf("unknown sede over HTTP: %d %s", rec.Code, rec.Body)
+	}
+	if err := s.us.SetRoles(context.Background(), target.ID, []users.AssignmentInput{{RoleKey: "compras", SedeID: ptr(uuid.New())}}); !errors.Is(err, users.ErrInvalidInput) {
+		t.Fatalf("unknown sede in service: %v", err)
+	}
+	if rs, _ := s.us.Roles(context.Background(), target.ID); len(rs) != 0 {
+		t.Fatalf("assignments written: %+v", rs)
 	}
 }

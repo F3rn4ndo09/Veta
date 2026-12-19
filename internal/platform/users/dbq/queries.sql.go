@@ -441,6 +441,17 @@ func (q *Queries) LockAdminCandidates(ctx context.Context, id uuid.UUID) ([]uuid
 	return items, nil
 }
 
+const sedeExists = `-- name: SedeExists :one
+SELECT EXISTS (SELECT 1 FROM sedes WHERE id = $1)
+`
+
+func (q *Queries) SedeExists(ctx context.Context, id uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, sedeExists, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const setUserActive = `-- name: SetUserActive :one
 UPDATE users SET active = $2, updated_at = now() WHERE id = $1 RETURNING id, email, full_name, password_hash, active, totp_secret, totp_enabled, failed_logins, locked_until, created_at, updated_at, totp_last_step
 `

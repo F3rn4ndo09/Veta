@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/f3rn4ndo09/veta/internal/core/sedes"
 	"github.com/f3rn4ndo09/veta/internal/platform/audit"
 	"github.com/f3rn4ndo09/veta/internal/platform/auth"
 	"github.com/f3rn4ndo09/veta/internal/platform/config"
@@ -65,6 +66,7 @@ func buildMux(cfg config.Config, pool *pgxpool.Pool) http.Handler {
 		},
 	}).Register(mux, guard)
 	rbac.NewHandler(rbac.NewService(pool)).Register(mux, guard)
+	sedes.NewHandler(sedes.NewService(pool)).Register(mux, guard)
 	mux.Handle("GET /api/v1/audit", guard(string(rbac.AuditoriaVer))(audit.Handler(pool)))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

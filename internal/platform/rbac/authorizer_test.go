@@ -29,7 +29,7 @@ func TestCan_SedeScoped(t *testing.T) {
 	us := users.NewService(pool)
 	az := rbac.NewAuthorizer(pool)
 	ctx := context.Background()
-	baq, bog := uuid.New(), uuid.New()
+	baq, bog := testdb.SedeID(t, pool, "BAQ"), testdb.SedeID(t, pool, "BOG")
 
 	asesor := newUser(t, us, "asesor@supellex.co", users.AssignmentInput{RoleKey: "asesor_comercial", SedeID: &baq})
 	can := func(id uuid.UUID, p rbac.Permission, sede *uuid.UUID) bool {
@@ -81,7 +81,7 @@ func TestAccess_PermissionsAndSedes(t *testing.T) {
 	pool := testdb.New(t)
 	us := users.NewService(pool)
 	az := rbac.NewAuthorizer(pool)
-	baq := uuid.New()
+	baq := testdb.SedeID(t, pool, "BAQ")
 	u := newUser(t, us, "a@supellex.co", users.AssignmentInput{RoleKey: "asesor_comercial", SedeID: &baq})
 	acc, err := az.Access(context.Background(), u.ID)
 	if err != nil {

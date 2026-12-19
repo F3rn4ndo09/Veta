@@ -5,9 +5,21 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/f3rn4ndo09/veta/internal/core/sedes"
 	"github.com/f3rn4ndo09/veta/internal/platform/config"
 	"github.com/f3rn4ndo09/veta/internal/platform/db/testdb"
+	"github.com/f3rn4ndo09/veta/internal/platform/rbac"
 )
+
+func TestSedePermissionKeysMatchCatalog(t *testing.T) {
+	for _, p := range []struct{ got, want string }{
+		{sedes.PermVer, string(rbac.SedesVer)}, {sedes.PermCrear, string(rbac.SedesCrear)}, {sedes.PermEditar, string(rbac.SedesEditar)},
+	} {
+		if p.got != p.want || !rbac.Valid(p.got) {
+			t.Errorf("%q vs catalog %q", p.got, p.want)
+		}
+	}
+}
 
 func TestBuildMux_Healthz(t *testing.T) {
 	pool := testdb.New(t)
@@ -57,7 +69,7 @@ func TestBuildMux_MFARoutesMounted(t *testing.T) {
 func TestBuildMux_AdminRoutesProtected(t *testing.T) {
 	pool := testdb.New(t)
 	h := buildMux(config.Config{BaseURL: "https://veta.test", EncryptionKey: []byte("0123456789abcdef0123456789abcdef")}, pool)
-	for _, route := range []string{"GET /api/v1/users", "GET /api/v1/roles", "GET /api/v1/audit", "POST /api/v1/users/x/reset-mfa"} {
+	for _, route := range []string{"GET /api/v1/users", "GET /api/v1/roles", "GET /api/v1/audit", "GET /api/v1/sedes", "POST /api/v1/sedes", "GET /api/v1/sedes/x", "PATCH /api/v1/sedes/x", "POST /api/v1/users/x/reset-mfa"} {
 		method, path, _ := strings.Cut(route, " ")
 		r := httptest.NewRequest(method, path, nil)
 		r.Header.Set("Origin", "https://veta.test")

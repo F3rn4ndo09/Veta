@@ -110,3 +110,6 @@ WHERE ur.user_id = $1;
 
 -- name: ListRolePermissionKeys :many
 SELECT permission FROM role_permissions WHERE role_id = $1;
+
+-- name: SedeExists :one
+SELECT EXISTS (SELECT 1 FROM sedes WHERE id = $1);
