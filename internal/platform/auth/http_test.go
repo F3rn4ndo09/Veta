@@ -27,7 +27,7 @@ func (e *env) handler() http.Handler {
 		}
 		w.WriteHeader(204)
 	})))
-	return httpx.RequestID(mux)
+	return httpx.RequestID(auth.CSRFGuard(baseURL)(mux))
 }
 
 func do(h http.Handler, method, path, body, origin string, cookies ...*http.Cookie) *httptest.ResponseRecorder {

@@ -55,6 +55,7 @@ type Authenticator struct {
 	users    *users.Service
 	sessions *Sessions
 	now      Clock
+	verify   func(pw, encoded string) (ok, needsRehash bool, err error)
 }
 
 // NewAuthenticator returns an Authenticator. A nil clock means time.Now.
@@ -62,7 +63,7 @@ func NewAuthenticator(pool *pgxpool.Pool, us *users.Service, sessions *Sessions,
 	if clock == nil {
 		clock = time.Now
 	}
-	return &Authenticator{pool: pool, users: us, sessions: sessions, now: clock}
+	return &Authenticator{pool: pool, users: us, sessions: sessions, now: clock, verify: password.VerifyPassword}
 }
 
 // Login checks the credentials and, on success, opens a session. The user row
@@ -87,7 +88,7 @@ func (a *Authenticator) Login(ctx context.Context, email, pw, ip, ua string) (Lo
 		q := dbq.New(tx)
 		row, err := q.LockUserByEmail(ctx, email)
 		if errors.Is(err, pgx.ErrNoRows) {
-			_, _, _ = password.VerifyPassword(pw, dummyHash)
+			_, _, _ = a.verify(pw, dummyHash)
 			outcome = ErrInvalidCredentials
 			return audit.Record(ctx, tx, audit.Entry{
 				Action: "auth.login_failed", Entity: "user", EntityID: truncate(email, maxEmailAudit),
@@ -105,12 +106,15 @@ func (a *Authenticator) Login(ctx context.Context, email, pw, ip, ua string) (Lo
 		now := a.now()
 
 		if row.LockedUntil.Valid && now.Before(row.LockedUntil.Time) {
-			_, _, _ = password.VerifyPassword(pw, dummyHash)
+			_, _, _ = a.verify(pw, dummyHash)
 			outcome = ErrLocked
-			return nil
+			// Insert only: the lock is not extended and nothing is counted.
+			return audit.Record(actx, tx, audit.Entry{
+				Action: "auth.login_failed", Entity: "user", EntityID: id, After: map[string]any{"reason": "locked"},
+			})
 		}
 
-		ok, needsRehash, verr := password.VerifyPassword(pw, row.PasswordHash)
+		ok, needsRehash, verr := a.verify(pw, row.PasswordHash)
 		if verr != nil {
 			return fmt.Errorf("auth: verify password: %w", verr)
 		}

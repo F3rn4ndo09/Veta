@@ -152,6 +152,16 @@ func TestLogin_SuccessResetsCounter(t *testing.T) {
 	}
 }
 
+func (e *env) auditReasonCount(t *testing.T, reason string) int {
+	t.Helper()
+	var n int
+	err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE action='auth.login_failed' AND after->>'reason'=$1`, reason).Scan(&n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
 func TestLogin_ConcurrentFailuresCountExactly(t *testing.T) {
 	e := newEnv(t)
 	var wg sync.WaitGroup
@@ -163,13 +173,44 @@ func TestLogin_ConcurrentFailuresCountExactly(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	// Exactly five attempts count; the rest hit the lock.
-	if n := e.auditCount(t, "auth.login_failed"); n != 5 {
+	// Exactly five attempts count; the other seven hit the lock and are still audited.
+	if n := e.auditReasonCount(t, "bad_password"); n != 5 {
 		t.Fatalf("counted failures = %d, want 5", n)
+	}
+	if n := e.auditReasonCount(t, "locked"); n != 7 {
+		t.Fatalf("locked attempts audited = %d, want 7", n)
 	}
 	if n := e.auditCount(t, "auth.locked"); n != 1 {
 		t.Fatalf("locks = %d, want 1", n)
 	}
+}
+
+// The dummy verify is what equalizes timing for unknown emails and locked
+// accounts; count verifier calls instead of measuring time.
+func TestLogin_VerifierRunsOncePerAttempt(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	calls := 0
+	e.auth.SetVerifier(func(pw, enc string) (bool, bool, error) {
+		calls++
+		return false, false, nil
+	})
+	check := func(name, email string, want error) {
+		t.Helper()
+		calls = 0
+		if _, err := e.auth.Login(ctx, email, "cualquier-clave-larga", "ip", "ua"); !errors.Is(err, want) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if calls != 1 {
+			t.Fatalf("%s: verifier called %d times, want 1", name, calls)
+		}
+	}
+	check("unknown email", "nadie@supellex.co", auth.ErrInvalidCredentials)
+	check("wrong password", "ana@supellex.co", auth.ErrInvalidCredentials)
+	for i := 0; i < 4; i++ { // plus the wrong-password check above = 5
+		_, _ = e.auth.Login(ctx, "ana@supellex.co", "x-clave-larga-123", "ip", "ua")
+	}
+	check("locked account", "ana@supellex.co", auth.ErrLocked)
 }
 
 func TestLogin_InactiveUserRejected(t *testing.T) {

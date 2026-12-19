@@ -165,9 +165,9 @@ func (h *Handler) Middleware() func(http.Handler) http.Handler {
 
 // Register mounts login, logout and me on mux.
 func (h *Handler) Register(mux *http.ServeMux) {
-	csrf := CSRFGuard(h.cfg.BaseURL)
-	protect := func(f http.HandlerFunc) http.Handler { return csrf(h.Middleware()(f)) }
-	mux.Handle("POST /api/v1/auth/login", csrf(http.HandlerFunc(h.login)))
+	// CSRFGuard is applied once around the whole mux (see buildMux), not here.
+	protect := func(f http.HandlerFunc) http.Handler { return h.Middleware()(f) }
+	mux.HandleFunc("POST /api/v1/auth/login", h.login)
 	mux.Handle("POST "+logoutPath, protect(h.logout))
 	mux.Handle("GET /api/v1/auth/me", protect(h.me))
 }

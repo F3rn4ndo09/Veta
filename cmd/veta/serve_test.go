@@ -25,3 +25,18 @@ func TestBuildMux_AuthRoutesMounted(t *testing.T) {
 		t.Fatalf("me without cookie: %d", rec.Code)
 	}
 }
+
+func TestBuildMux_ForeignOriginPostRejectedEverywhere(t *testing.T) {
+	pool := testdb.New(t)
+	h := buildMux(config.Config{BaseURL: "https://veta.test"}, pool)
+	// Includes a path no route handles yet: the guard sits in front of the whole mux.
+	for _, path := range []string{"/api/v1/auth/logout", "/api/v1/auth/login", "/api/v1/futuro/recurso"} {
+		r := httptest.NewRequest("POST", path, nil)
+		r.Header.Set("Origin", "https://evil.example")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if rec.Code != 403 {
+			t.Errorf("%s: got %d, want 403", path, rec.Code)
+		}
+	}
+}

@@ -25,7 +25,7 @@ const shutdownGrace = 15 * time.Second
 
 // buildMux wires every route of the application. Each task registers its
 // own routes here.
-func buildMux(cfg config.Config, pool *pgxpool.Pool) *http.ServeMux {
+func buildMux(cfg config.Config, pool *pgxpool.Pool) http.Handler {
 	mux := http.NewServeMux()
 	us := users.NewService(pool)
 	sessions := auth.NewSessions(pool, cfg.SessionIdleTimeout, cfg.SessionAbsoluteTimeout, nil)
@@ -35,7 +35,8 @@ func buildMux(cfg config.Config, pool *pgxpool.Pool) *http.ServeMux {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	})
-	return mux
+	// Origin check for every state-changing route, present and future.
+	return auth.CSRFGuard(cfg.BaseURL)(mux)
 }
 
 func runServe(args []string) int {
