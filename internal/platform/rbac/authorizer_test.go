@@ -90,7 +90,7 @@ func TestAccess_PermissionsAndSedes(t *testing.T) {
 	if acc.AllSedes || len(acc.Sedes) != 1 || acc.Sedes[0] != baq {
 		t.Fatalf("sedes: %+v", acc)
 	}
-	want := []string{"core.sedes.ver", "core.terceros.crear", "core.terceros.editar", "core.terceros.ver"}
+	want := []string{"core.bodegas.ver", "core.sedes.ver", "core.terceros.crear", "core.terceros.editar", "core.terceros.ver", "operacion.catalogo.ver", "operacion.inventario.ver"}
 	if len(acc.Permissions) != len(want) {
 		t.Fatalf("permissions: %v", acc.Permissions)
 	}

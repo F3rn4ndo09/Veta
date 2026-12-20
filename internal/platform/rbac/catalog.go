@@ -32,6 +32,22 @@ const (
 	TercerosCrear      Permission = "core.terceros.crear"
 	TercerosEditar     Permission = "core.terceros.editar"
 	TercerosExportar   Permission = "core.terceros.exportar"
+
+	// Phase 1.
+	CatalogoVer         Permission = "operacion.catalogo.ver"
+	CatalogoCrear       Permission = "operacion.catalogo.crear"
+	CatalogoEditar      Permission = "operacion.catalogo.editar"
+	CatalogoPrecios     Permission = "operacion.catalogo.precios"
+	CatalogoPublicar    Permission = "operacion.catalogo.publicar"
+	CatalogoCostos      Permission = "operacion.catalogo.costos"
+	InventarioVer       Permission = "operacion.inventario.ver"
+	InventarioAjustar   Permission = "operacion.inventario.ajustar"
+	InventarioAprobar   Permission = "operacion.inventario.aprobar"
+	InventarioTrasladar Permission = "operacion.inventario.trasladar"
+	BodegasVer          Permission = "core.bodegas.ver"
+	BodegasEditar       Permission = "core.bodegas.editar"
+	IntegracionesVer    Permission = "sistema.integraciones.ver"
+	IntegracionesEditar Permission = "sistema.integraciones.editar"
 )
 
 // AdminRoleKey is the role that holds every catalog permission and cannot be
@@ -57,6 +73,20 @@ var All = []PermissionDef{
 	{string(TercerosCrear), "Núcleo", "Crear terceros"},
 	{string(TercerosEditar), "Núcleo", "Editar terceros"},
 	{string(TercerosExportar), "Núcleo", "Exportar terceros"},
+	{string(BodegasVer), "Núcleo", "Ver bodegas"},
+	{string(BodegasEditar), "Núcleo", "Crear y editar bodegas"},
+	{string(CatalogoVer), "Catálogo", "Ver catálogo"},
+	{string(CatalogoCrear), "Catálogo", "Crear productos y categorías"},
+	{string(CatalogoEditar), "Catálogo", "Editar productos, variantes e imágenes"},
+	{string(CatalogoPrecios), "Catálogo", "Cambiar precios"},
+	{string(CatalogoPublicar), "Catálogo", "Publicar y despublicar en la web"},
+	{string(CatalogoCostos), "Catálogo", "Ver costos"},
+	{string(InventarioVer), "Inventario", "Ver existencias y kardex"},
+	{string(InventarioAjustar), "Inventario", "Crear ajustes y saldos iniciales"},
+	{string(InventarioAprobar), "Inventario", "Aprobar o rechazar ajustes"},
+	{string(InventarioTrasladar), "Inventario", "Despachar y recibir traslados"},
+	{string(IntegracionesVer), "Sistema", "Ver integraciones"},
+	{string(IntegracionesEditar), "Sistema", "Emitir y revocar tokens"},
 }
 
 // Valid reports whether key is in the catalog.
