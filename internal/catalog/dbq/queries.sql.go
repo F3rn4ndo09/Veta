@@ -647,6 +647,17 @@ func (q *Queries) PriceOn(ctx context.Context, arg PriceOnParams) (PriceOnRow, e
 	return i, err
 }
 
+const productIDByShopifyID = `-- name: ProductIDByShopifyID :one
+SELECT id FROM products WHERE shopify_id = $1
+`
+
+func (q *Queries) ProductIDByShopifyID(ctx context.Context, shopifyID pgtype.Int8) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, productIDByShopifyID, shopifyID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const productPricesOn = `-- name: ProductPricesOn :many
 SELECT DISTINCT ON (vp.variant_id, pl.code) vp.variant_id, pl.code AS list_code, vp.price
 FROM variant_prices vp

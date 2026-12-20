@@ -157,3 +157,6 @@ FROM variants v
 JOIN products p ON p.id = v.product_id
 JOIN categories c ON c.id = p.category_id
 ORDER BY p.name, p.id, v.position, v.id;
+
+-- name: ProductIDByShopifyID :one
+SELECT id FROM products WHERE shopify_id = $1;

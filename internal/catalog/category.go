@@ -54,7 +54,7 @@ func toCategory(c dbq.Category) Category {
 
 // ListCategories returns the categories in display order.
 func (s *Service) ListCategories(ctx context.Context, includeInactive bool) ([]Category, error) {
-	rows, err := dbq.New(s.pool).ListCategories(ctx, includeInactive)
+	rows, err := dbq.New(db.ConnFrom(ctx, s.pool)).ListCategories(ctx, includeInactive)
 	if err != nil {
 		return nil, fmt.Errorf("catalog: list categories: %w", err)
 	}

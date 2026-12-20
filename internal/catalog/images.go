@@ -50,7 +50,7 @@ func toImage(r dbq.ProductImage) Image {
 
 // ListImages returns the images of a product in display order.
 func (s *Service) ListImages(ctx context.Context, productID uuid.UUID) ([]Image, error) {
-	return listImages(ctx, dbq.New(s.pool), productID)
+	return listImages(ctx, dbq.New(db.ConnFrom(ctx, s.pool)), productID)
 }
 
 func listImages(ctx context.Context, q *dbq.Queries, productID uuid.UUID) ([]Image, error) {
@@ -203,7 +203,7 @@ type ProductView struct {
 // GetProductView returns a product with its prices in force on the Bogotá
 // date of instant on, and its images.
 func (s *Service) GetProductView(ctx context.Context, id uuid.UUID, on time.Time) (ProductView, error) {
-	q := dbq.New(s.pool)
+	q := dbq.New(db.ConnFrom(ctx, s.pool))
 	p, err := loadProduct(ctx, q, id)
 	if err != nil {
 		return ProductView{}, err
@@ -213,7 +213,7 @@ func (s *Service) GetProductView(ctx context.Context, id uuid.UUID, on time.Time
 
 // View completes an already loaded product with prices and images.
 func (s *Service) View(ctx context.Context, p Product, on time.Time) (ProductView, error) {
-	return s.view(ctx, dbq.New(s.pool), p, on)
+	return s.view(ctx, dbq.New(db.ConnFrom(ctx, s.pool)), p, on)
 }
 
 func (s *Service) view(ctx context.Context, q *dbq.Queries, p Product, on time.Time) (ProductView, error) {
@@ -256,7 +256,7 @@ func safeCell(v string) string {
 // ExportCSV writes one row per variant with its PUBLICO price in force on
 // the Bogotá date of instant on. The export is audited.
 func (s *Service) ExportCSV(ctx context.Context, w io.Writer, on time.Time) error {
-	q := dbq.New(s.pool)
+	q := dbq.New(db.ConnFrom(ctx, s.pool))
 	rows, err := q.ExportVariants(ctx, civilDate(BogotaDate(on)))
 	if err != nil {
 		return fmt.Errorf("catalog: export: %w", err)

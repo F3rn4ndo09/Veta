@@ -337,7 +337,7 @@ func conflict(err error) error {
 
 // GetProduct returns a product with its variants, active or not.
 func (s *Service) GetProduct(ctx context.Context, id uuid.UUID) (Product, error) {
-	return loadProduct(ctx, dbq.New(s.pool), id)
+	return loadProduct(ctx, dbq.New(db.ConnFrom(ctx, s.pool)), id)
 }
 
 func loadProduct(ctx context.Context, q *dbq.Queries, id uuid.UUID) (Product, error) {
@@ -439,7 +439,7 @@ func (s *Service) ListProducts(ctx context.Context, f ProductFilter) ([]ProductS
 		}
 		p.SkuPattern = contains(strings.ToUpper(q))
 	}
-	q := dbq.New(s.pool)
+	q := dbq.New(db.ConnFrom(ctx, s.pool))
 	rows, err := q.SearchProducts(ctx, p)
 	if err != nil {
 		return nil, 0, fmt.Errorf("catalog: search products: %w", err)
@@ -619,6 +619,19 @@ func insertVariant(ctx context.Context, q *dbq.Queries, productID uuid.UUID, cat
 		return Variant{}, fmt.Errorf("catalog: insert variant: %w", err)
 	}
 	return toVariant(row)
+}
+
+// ProductByShopifyID returns the product imported with that Shopify id.
+func (s *Service) ProductByShopifyID(ctx context.Context, shopifyID int64) (Product, error) {
+	q := dbq.New(db.ConnFrom(ctx, s.pool))
+	id, err := q.ProductIDByShopifyID(ctx, pgtype.Int8{Int64: shopifyID, Valid: true})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Product{}, ErrNotFound
+	}
+	if err != nil {
+		return Product{}, fmt.Errorf("catalog: product by shopify id: %w", err)
+	}
+	return loadProduct(ctx, q, id)
 }
 
 // UpdateProduct applies the non-nil fields of in. Moving a product to

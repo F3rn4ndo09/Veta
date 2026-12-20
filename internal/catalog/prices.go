@@ -110,7 +110,7 @@ func (s *Service) SetPrice(ctx context.Context, variantID uuid.UUID, listCode st
 // CurrentPrice returns the price of a variant in a list on the Bogotá civil
 // date of instant on; ok is false when no price was in force yet.
 func (s *Service) CurrentPrice(ctx context.Context, variantID uuid.UUID, listCode string, on time.Time) (decimal.Decimal, bool, error) {
-	q := dbq.New(s.pool)
+	q := dbq.New(db.ConnFrom(ctx, s.pool))
 	list, err := q.GetPriceList(ctx, listCode)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return decimal.Decimal{}, false, bad("list", "La lista de precios no existe")

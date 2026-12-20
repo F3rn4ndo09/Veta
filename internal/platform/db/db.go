@@ -6,8 +6,33 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+// Conn is what both a pool and a transaction offer; it matches sqlc's DBTX.
+type Conn interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+type txKey struct{}
+
+// WithTx returns a context carrying tx. InTx and ConnFrom called with it
+// work inside tx instead of the pool: a batch job (an import) can then run
+// several service calls as one unit, each as a savepoint.
+func WithTx(ctx context.Context, tx pgx.Tx) context.Context {
+	return context.WithValue(ctx, txKey{}, tx)
+}
+
+// ConnFrom returns the transaction carried by ctx, or pool.
+func ConnFrom(ctx context.Context, pool *pgxpool.Pool) Conn {
+	if tx, ok := ctx.Value(txKey{}).(pgx.Tx); ok {
+		return tx
+	}
+	return pool
+}
 
 // Open creates a pool for url, sets application_name=veta and pings the server.
 func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
@@ -31,9 +56,15 @@ func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 }
 
 // InTx runs fn in a transaction. It commits when fn returns nil and rolls back
-// on error or panic (the panic is re-raised).
+// on error or panic (the panic is re-raised). When ctx carries a transaction
+// (WithTx), fn runs in a savepoint of it instead.
 func InTx(ctx context.Context, pool *pgxpool.Pool, fn func(pgx.Tx) error) (err error) {
-	tx, err := pool.Begin(ctx)
+	var tx pgx.Tx
+	if outer, ok := ctx.Value(txKey{}).(pgx.Tx); ok {
+		tx, err = outer.Begin(ctx)
+	} else {
+		tx, err = pool.Begin(ctx)
+	}
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}

@@ -1,0 +1,227 @@
+{
+ "products": [
+  {
+   "id": 15698001297487,
+   "title": "Nochero Xylon",
+   "handle": "nochero-xylon",
+   "body_html": "<p>El nochero Xylon destaca por sus curvas suaves, vetas naturales de madera y diseño minimalista. Sus dos gavetas sin manijas visibles y su superficie superior con borde elevado fusionan funcionalidad y sofisticación, aportando calidez y carácter a la habitación. </p>",
+   "published_at": "2026-12-15T08:15:57-05:00",
+   "created_at": "2026-12-15T08:15:56-05:00",
+   "updated_at": "2026-12-20T11:02:47-05:00",
+   "vendor": "supellexhome",
+   "product_type": "",
+   "tags": [],
+   "variants": [
+    {
+     "id": 68756087767119,
+     "title": "Default Title",
+     "option1": "Default Title",
+     "option2": null,
+     "option3": null,
+     "sku": null,
+     "requires_shipping": true,
+     "taxable": true,
+     "featured_image": null,
+     "available": true,
+     "price": "3190000.00",
+     "grams": 0,
+     "compare_at_price": null,
+     "position": 1,
+     "product_id": 15698001297487,
+     "created_at": "2026-12-15T08:15:56-05:00",
+     "updated_at": "2026-12-20T11:02:47-05:00"
+    }
+   ],
+   "images": [
+    {
+     "id": 47049544302671,
+     "created_at": "2026-12-15T08:11:32-05:00",
+     "position": 1,
+     "updated_at": "2026-12-15T08:11:33-05:00",
+     "product_id": 15698001297487,
+     "variant_ids": [],
+     "src": "https://cdn.shopify.com/s/files/1/0579/8772/7439/files/Mesita_de_noche_de_nogal_minimalista_1.png",
+     "width": 1086,
+     "height": 1448
+    }
+   ],
+   "options": [
+    {
+     "name": "Title",
+     "position": 1,
+     "values": [
+      "Default Title"
+     ]
+    }
+   ]
+  },
+  {
+   "id": 7667435044943,
+   "title": "Sofá Flavio",
+   "handle": "sofa-flavio",
+   "body_html": "<p>Este sofá de líneas limpias y diseño atemporal aporta elegancia y confort a cualquier espacio. Su estructura refinada, combinada con cojines y un tapizado en tonos neutros, crea una sensación de lujo relajado. Los detalles en contraste agregan sofisticación, mientras que sus patas elevadas le otorgan ligereza visual y un toque contemporáneo.</p>\n<p>Estructurado en madera natural, con espuma certificada de alta calidad y tapizado en tela de protección anti-fluidos. </p>",
+   "published_at": "2026-08-12T15:49:01-05:00",
+   "created_at": "2024-12-30T10:31:43-05:00",
+   "updated_at": "2026-12-20T11:02:47-05:00",
+   "vendor": "supellexhome",
+   "product_type": "",
+   "tags": [
+    "Espacio: Sala",
+    "Espacio: Sala TV y estudio"
+   ],
+   "variants": [
+    {
+     "id": 42438797688911,
+     "title": "250cm x 90c / Taupé",
+     "option1": "250cm x 90c",
+     "option2": "Taupé",
+     "option3": null,
+     "sku": "",
+     "requires_shipping": true,
+     "taxable": true,
+     "featured_image": null,
+     "available": true,
+     "price": "15290000.00",
+     "grams": 0,
+     "compare_at_price": null,
+     "position": 1,
+     "product_id": 7667435044943,
+     "created_at": "2025-01-30T10:39:01-05:00",
+     "updated_at": "2026-12-20T11:02:47-05:00"
+    },
+    {
+     "id": 42438803030095,
+     "title": "250cm x 90c / Blanco",
+     "option1": "250cm x 90c",
+     "option2": "Blanco",
+     "option3": null,
+     "sku": "",
+     "requires_shipping": true,
+     "taxable": true,
+     "featured_image": {
+      "id": 38995038666831,
+      "product_id": 7667435044943,
+      "position": 3,
+      "created_at": "2025-02-03T14:31:34-05:00",
+      "updated_at": "2026-08-21T10:40:19-05:00",
+      "alt": null,
+      "width": 1522,
+      "height": 1902,
+      "src": "https://cdn.shopify.com/s/files/1/0579/8772/7439/files/sofa_flavio_detalle_supellex_home.jpg?v=1787326819",
+      "variant_ids": [
+       42438803030095
+      ]
+     },
+     "available": true,
+     "price": "15290000.00",
+     "grams": 0,
+     "compare_at_price": null,
+     "position": 2,
+     "product_id": 7667435044943,
+     "created_at": "2025-01-30T10:40:53-05:00",
+     "updated_at": "2026-12-20T11:02:47-05:00"
+    }
+   ],
+   "images": [
+    {
+     "id": 38995038666831,
+     "created_at": "2025-02-03T14:31:34-05:00",
+     "position": 1,
+     "updated_at": "2026-08-21T10:40:19-05:00",
+     "product_id": 7667435044943,
+     "variant_ids": [
+      42438803030095
+     ],
+     "src": "https://cdn.shopify.com/s/files/1/0579/8772/7439/files/sofa_flavio_detalle_supellex_home.jpg",
+     "width": 1522,
+     "height": 1902
+    },
+    {
+     "id": 44589198016591,
+     "created_at": "2026-08-12T15:44:35-05:00",
+     "position": 2,
+     "updated_at": "2026-08-21T11:17:06-05:00",
+     "product_id": 7667435044943,
+     "variant_ids": [],
+     "src": "https://cdn.shopify.com/s/files/1/0579/8772/7439/files/supellex_home_furniture_sofa_flavio_color_gris.jpg",
+     "width": 1792,
+     "height": 2400
+    }
+   ],
+   "options": [
+    {
+     "name": "Medidas",
+     "position": 1,
+     "values": [
+      "250cm x 90c"
+     ]
+    },
+    {
+     "name": "Color",
+     "position": 2,
+     "values": [
+      "Taupé",
+      "Blanco"
+     ]
+    }
+   ]
+  },
+  {
+   "id": 7575391469647,
+   "title": "Cama Anaia",
+   "handle": "cama-anaia",
+   "body_html": "<p><span class=\"\">Esta elegante cama Anaia de diseño contemporáneo combina la calidez de un marco de madera oscura con la sofisticación de un cabecero tapizado en paneles grises de textura suave.</span><span class=\"\"> Presentada en un tono beige neutro que se adapta a cualquier decoración,</span><span class=\"\"> creando un ambiente acogedor y refinado perfecto para el descanso.</span></p>\n<!---->",
+   "published_at": "2026-08-18T09:34:56-05:00",
+   "created_at": "2024-08-21T09:19:11-05:00",
+   "updated_at": "2026-12-20T11:02:47-05:00",
+   "vendor": "supellexhome",
+   "product_type": "",
+   "tags": [
+    "Espacio: Habitación"
+   ],
+   "variants": [
+    {
+     "id": 42121291563087,
+     "title": "Full 1.40x.190",
+     "option1": "Full 1.40x.190",
+     "option2": null,
+     "option3": null,
+     "sku": "",
+     "requires_shipping": true,
+     "taxable": true,
+     "featured_image": null,
+     "available": true,
+     "price": "9190000.00",
+     "grams": 0,
+     "compare_at_price": null,
+     "position": 1,
+     "product_id": 7575391469647,
+     "created_at": "2024-08-26T10:29:59-05:00",
+     "updated_at": "2026-12-20T11:02:47-05:00"
+    }
+   ],
+   "images": [
+    {
+     "id": 44630933798991,
+     "created_at": "2026-08-18T09:33:00-05:00",
+     "position": 1,
+     "updated_at": "2026-08-25T08:48:14-05:00",
+     "product_id": 7575391469647,
+     "variant_ids": [],
+     "src": "https://cdn.shopify.com/s/files/1/0579/8772/7439/files/supellex_home_furniture_cama_anaia_color_gris.jpg",
+     "width": 1792,
+     "height": 2400
+    }
+   ],
+   "options": [
+    {
+     "name": "Size",
+     "position": 1,
+     "values": [
+      "Full 1.40x.190"
+     ]
+    }
+   ]
+  }
+ ]
+}
