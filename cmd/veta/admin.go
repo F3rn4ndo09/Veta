@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/term"
 
+	"github.com/f3rn4ndo09/veta/internal/platform/apitokens"
 	"github.com/f3rn4ndo09/veta/internal/platform/audit"
 	"github.com/f3rn4ndo09/veta/internal/platform/auth"
 	"github.com/f3rn4ndo09/veta/internal/platform/db"
@@ -23,7 +24,8 @@ import (
 const adminUsage = `usage:
   veta admin create-user --email E --name N --role admin_sistema
   veta admin reset-password --email E   (new password from the terminal or stdin)
-  veta admin reset-mfa --email E`
+  veta admin reset-mfa --email E
+  veta admin issue-token --name N --scope catalog:read   (prints the token once, on stdout)`
 
 // cliActor is the audit actor of every CLI action. Only the CLI can produce
 // it: the HTTP layer refuses "cli" as a client request ID.
@@ -33,6 +35,9 @@ func runAdmin(args []string) int {
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, adminUsage)
 		return 2
+	}
+	if args[0] == "issue-token" {
+		return runIssueToken(args[1:])
 	}
 	fs := flag.NewFlagSet("admin "+args[0], flag.ContinueOnError)
 	email := fs.String("email", "", "user email")
@@ -72,6 +77,55 @@ func runAdmin(args []string) int {
 		return adminResetMFA(ctx, pool, *email, os.Stdout, os.Stderr)
 	}
 	return adminCreateUser(ctx, pool, *email, *name, *role, os.Stdin, os.Stdout, os.Stderr)
+}
+
+func runIssueToken(args []string) int {
+	fs := flag.NewFlagSet("admin issue-token", flag.ContinueOnError)
+	name := fs.String("name", "", "token name, e.g. veta-public")
+	scope := fs.String("scope", "", "comma-separated scopes, e.g. catalog:read")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if strings.TrimSpace(*name) == "" || strings.TrimSpace(*scope) == "" {
+		fmt.Fprintln(os.Stderr, adminUsage)
+		return 2
+	}
+	url := os.Getenv("VETA_DATABASE_URL")
+	if url == "" {
+		fmt.Fprintln(os.Stderr, "config error: VETA_DATABASE_URL is required")
+		return 1
+	}
+	ctx := context.Background()
+	pool, err := db.Open(ctx, url)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "database error:", err)
+		return 1
+	}
+	defer pool.Close()
+	return adminIssueToken(ctx, pool, *name, strings.Split(*scope, ","), os.Stdout, os.Stderr)
+}
+
+// adminIssueToken issues a service token and writes its text, and nothing
+// else, to stdout: it is the only time the text exists outside the
+// caller's secret store. Audited with the CLI actor.
+func adminIssueToken(ctx context.Context, pool *pgxpool.Pool, name string, scopes []string, stdout, stderr io.Writer) int {
+	ctx = audit.WithActor(ctx, cliActor)
+	for i := range scopes {
+		scopes[i] = strings.TrimSpace(scopes[i])
+	}
+	plain, tok, err := apitokens.NewService(pool).Issue(ctx, name, scopes)
+	var ve *apitokens.ValidationError
+	switch {
+	case errors.As(err, &ve):
+		fmt.Fprintln(stderr, "error:", ve.Message)
+		return 1
+	case err != nil:
+		fmt.Fprintln(stderr, "error:", err)
+		return 1
+	}
+	fmt.Fprintln(stdout, plain)
+	fmt.Fprintf(stderr, "token %q issued (prefix %s, scopes %s); it will not be shown again\n", tok.Name, tok.Prefix, strings.Join(tok.Scopes, ","))
+	return 0
 }
 
 // adminResetPassword sets a new password for email (read like create-user),

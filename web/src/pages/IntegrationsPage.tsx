@@ -101,7 +101,7 @@ export function IntegrationsPage() {
               <p className="m-0 text-sm text-sub">El token permite a veta-public leer el catálogo publicado. No da acceso a costos, existencias ni datos de clientes.</p>
               <div className="flex flex-wrap items-end gap-4">
                 <TextField label="Nombre del token" hint="Para reconocerlo, ej.: veta-public" value={name} onChange={(e) => setName(e.target.value)}
-                  error={fieldError(err, 'name') ?? fieldError(err, 'scopes')} maxLength={120} className="min-w-64" />
+                  error={fieldError(err, 'name') ?? fieldError(err, 'scopes')} maxLength={100} className="min-w-64" />
                 <Button type="submit" variant="primary" disabled={busy}>Emitir token</Button>
               </div>
             </form>
