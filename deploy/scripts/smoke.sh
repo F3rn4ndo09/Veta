@@ -4,6 +4,10 @@
 # Builds and starts the compose stack under its own project name with a
 # throwaway env file and state directory, then:
 #   - creates an admin through the CLI;
+#   - imports a small Shopify snapshot (published products and their images
+#     into the veta-files volume), issues a service token with
+#     `veta admin issue-token` and reads /api/internal/v1/catalog and one
+#     image with it through Caddy (and 401 without it);
 #   - checks https://localhost/healthz through Caddy on both published
 #     addresses (LAN and the stand-in for Tailscale) and that Veta trusts
 #     X-Forwarded-For from Caddy;
@@ -148,7 +152,34 @@ echo "$body"
 body=$(curl_caddy -f --resolve localhost:443:127.0.0.2 https://localhost/healthz) ||
 	die "healthz not reachable on VETA_BIND_IP_TS (127.0.0.2)"
 [ "$body" = '{"status":"ok"}' ] || die "healthz on VETA_BIND_IP_TS answered $body"
-curl_caddy -f https://localhost/ | grep -q '<div id="root">' || die "the SPA is not served at /"
+spa=$(curl_caddy -f https://localhost/) || die "the SPA is not served at /"
+grep -q '<div id="root">' <<<"$spa" || die "the SPA is not served at /"
+
+log "catalog: import a Shopify snapshot, then read the published catalog with a service token"
+snap="$work/shopify"
+cp -R "$DEPLOY_DIR/../internal/importer/shopify/testdata" "$snap"
+chmod -R a+rX "$snap"
+compose run --rm --no-deps -T -v "$snap:/snapshot:ro" veta import shopify --dir /snapshot
+token=$(compose run --rm --no-deps -T veta admin issue-token --name smoke --scope catalog:read)
+[[ "$token" =~ ^vt_[A-Za-z0-9_-]{43}$ ]] || die "issue-token did not print a token"
+code=$(curl_caddy -o /dev/null -w '%{http_code}' https://localhost/api/internal/v1/catalog)
+[ "$code" = 401 ] || die "the internal catalog answered $code without a token, want 401"
+curl_caddy -f -H "Authorization: Bearer $token" -o "$work/catalog.json" https://localhost/api/internal/v1/catalog ||
+	die "the internal catalog did not answer 200 with the token"
+sha=$(python3 - "$work/catalog.json" <<'PY'
+import json, sys
+snap = json.load(open(sys.argv[1]))
+slugs = {p["slug"] for p in snap["products"]}
+assert "sofa-flavio" in slugs, f"sofa-flavio not published: {sorted(slugs)}"
+images = [i["sha256"] for p in snap["products"] for i in p["images"]]
+assert images, "no published image"
+print(images[0])
+PY
+) || die "the catalog snapshot is missing the imported product or its images"
+ctype=$(curl_caddy -f -H "Authorization: Bearer $token" -o /dev/null -w '%{content_type}' "https://localhost/api/internal/v1/files/$sha") ||
+	die "published image $sha not served to the token"
+[[ "$ctype" == image/* ]] || die "image $sha served as $ctype"
+echo "catalog: $(grep -o '"slug"' "$work/catalog.json" | wc -l) published products, image $sha ($ctype)"
 
 # This proves Veta uses the X-Forwarded-For set by Caddy (the recorded IP is
 # not Caddy's). It cannot prove the address is the real client's: from this

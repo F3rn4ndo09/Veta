@@ -1091,6 +1091,168 @@ versión, mediante `upgrade.sh`.
 
 ---
 
+## 14. Volumen de archivos (`veta-files`)
+
+Las imágenes de productos se guardan por contenido (nombre = SHA-256) en el
+volumen Docker `veta-files`, montado en `/var/lib/veta/files` del contenedor
+`veta` (`VETA_FILES_DIR`, valor por defecto). Solo se aceptan JPEG, PNG y
+WebP de hasta 10 MiB, detectados por contenido.
+
+- **Respaldo:** el volumen vive en el disco de la VM, así que lo cubre el
+  `vzdump` del paso 8 (y su copia en pbs01). **pgBackRest no lo cubre**: una
+  restauración solo de PostgreSQL (11.2) deja los archivos como estaban. Como
+  los archivos nunca se modifican ni se borran al quitar una imagen del
+  catálogo, una base restaurada a una hora anterior sigue encontrando sus
+  imágenes.
+- **Espacio:** `sudo docker system df -v | grep veta-files`. El catálogo
+  importado de Shopify ocupa del orden de cientos de MB (verificar tras la
+  importación).
+- **Comprobación rápida** desde el host (la imagen de Veta es *distroless*,
+  sin shell; el proyecto de compose se llama `veta`):
+
+  ```
+  $ sudo docker volume inspect veta_veta-files --format '{{ .Mountpoint }}'
+  $ sudo ls /var/lib/docker/volumes/veta_veta-files/_data | head
+  ```
+
+## 15. Importación del catálogo de Shopify
+
+La importación se hace **una vez** (y se puede repetir sin duplicar: la clave
+es el `shopify_id` de cada producto, y cada producto entra en su propia
+transacción). El contenedor `veta` no sale a internet: la VM descarga una
+instantánea y el contenedor la lee de un directorio montado.
+
+1. **Descargar la instantánea en la VM** (necesita `curl`, `jq` y
+   `sha256sum`):
+
+   ```
+   $ sudo apt-get install -y curl jq coreutils
+   $ sudo mkdir -p /srv/shopify && sudo chown "$USER" /srv/shopify
+   $ /opt/veta/deploy/scripts/shopify-snapshot.sh /srv/shopify
+   $ jq '{products, variants, images}' /srv/shopify/manifest.json
+   ```
+
+   El script falla si la tienda lista menos de 121 productos (use
+   `--allow-fewer` solo si sabe por qué hay menos). Repetirlo solo descarga
+   lo que cambió.
+
+2. **Simulación (`--dry-run`)**: valida y muestra el reporte sin guardar nada.
+
+   ```
+   $ cd /opt/veta/deploy
+   $ sudo docker compose run --rm --no-deps -T -v /srv/shopify:/snapshot:ro \
+       veta import shopify --dir /snapshot --dry-run | tee /srv/shopify/dry-run.txt
+   ```
+
+   La salida empieza con `simulación (--dry-run): no se guardó nada` y el
+   número de productos de la instantánea; luego, creados, actualizados, sin
+   cambios, imágenes, SKU, advertencias y errores.
+
+3. **Importación real** (mismo comando sin `--dry-run`):
+
+   ```
+   $ sudo docker compose run --rm --no-deps -T -v /srv/shopify:/snapshot:ro \
+       veta import shopify --dir /snapshot | tee /srv/shopify/import.txt
+   ```
+
+4. **Revisar el reporte.** Esperado: 121 productos y 195 variantes, cero
+   errores. Cada advertencia nombra el producto: revíselas en *Catálogo*.
+   Si un producto falla, los demás quedan importados; corrija la causa y
+   vuelva a correr el paso 3 (los ya importados salen como "sin cambios").
+
+5. **Reclasificar `item_type`.** Todo entra como `bajo_pedido` con 30 días
+   de entrega (decisión D1). En *Catálogo e inventario → Catálogo*, filtre por
+   categoría y cambie a `stock` los productos que se tienen en bodega, e
+   `insumo` los materiales. Solo `stock` e `insumo` llevan existencias.
+
+6. **Cargar saldos iniciales** en *Catálogo e inventario → Saldos
+   iniciales*: un CSV con el encabezado `sku,bodega,cantidad,costo_unitario`
+   (por ejemplo `SX-SOF-0007-02,BAQ-PPAL,3,1250000`). La pantalla primero
+   **revisa** el archivo y muestra los errores por línea; solo un archivo sin
+   errores se puede confirmar, y se aplica todo o nada.
+
+**Rollback:** la importación no tiene "deshacer". Antes del paso 3 haga
+`sudo /opt/veta/deploy/scripts/backup.sh full` y anote la etiqueta; para
+volver, restaure esa etiqueta como en 11.2.
+
+## 16. `veta-public`: la API pública del catálogo
+
+`veta-public` sirve a la página web el catálogo **publicado** (sin costos,
+saldos por bodega, terceros ni usuarios). Corre en **su propia VM o LXC**,
+expuesta a internet, y llega al ERP solo por Tailscale. El ERP nunca se
+publica.
+
+```mermaid
+flowchart LR
+  web[Navegador / sitio web] -- HTTPS 443 --> caddy[Caddy público<br/>ACME]
+  caddy --> pub[veta-public]
+  pub -- Tailscale, HTTPS 443<br/>token catalog:read --> erp[Caddy del ERP<br/>veta.supellex.lan]
+  erp --> veta[Veta]
+```
+
+1. **Host:** VM o LXC Ubuntu LTS no privilegiado, 1 vCPU, 1 GB de RAM y
+   10 GB de disco bastan (verificar con el tráfico real). Instale Docker y
+   Tailscale como en el paso 4. En la consola de Tailscale, dele una
+   etiqueta propia (por ejemplo `tag:veta-public`) y una ACL que **solo** le
+   permita `veta.supellex.lan:443` (la IP de Tailscale del ERP).
+2. **Raíz de la CA del ERP:** copie el `root.crt` de Caddy del ERP (sección
+   *Certificado raíz de Caddy*) a `deploy/public/erp-ca.crt` en el host de
+   `veta-public` y compare la huella SHA-256. Ese archivo está en
+   `.gitignore`.
+3. **Token:** en Veta, *Sistema → Integraciones → Emitir token*, con nombre
+   `veta-public`. El texto se muestra **una sola vez**: guárdelo en el
+   gestor de contraseñas. Alternativa por CLI en la VM del ERP (imprime solo
+   el token por la salida estándar):
+
+   ```
+   $ cd /opt/veta/deploy
+   $ sudo docker compose run --rm --no-deps -T veta admin issue-token --name veta-public --scope catalog:read
+   ```
+
+4. **Configurar y levantar:**
+
+   ```
+   $ git clone https://github.com/F3rn4ndo09/Veta.git /opt/veta && cd /opt/veta && git checkout v0.2.0
+   $ cd deploy/public && cp .env.example .env && chmod 600 .env
+   $ $EDITOR .env    # VETA_PUBLIC_HOSTNAME, ACME_EMAIL, UPSTREAM_IP (tailscale ip -4 del ERP), TOKEN, ALLOWED_ORIGINS
+   $ sudo docker compose up -d --build
+   $ sudo docker compose ps     # veta-public y caddy "healthy"
+   ```
+
+5. **DNS público:** registro A (y AAAA si aplica) de `VETA_PUBLIC_HOSTNAME`
+   a la IP pública. **Router:** reenvíe **solo** TCP 80 y 443 a este host
+   (80 lo usa ACME). Ningún otro puerto, y nunca hacia la VM del ERP.
+6. **Verificar desde fuera de la red** (datos móviles, por ejemplo):
+
+   ```
+   $ curl -s https://<VETA_PUBLIC_HOSTNAME>/v1/products | jq length
+   $ curl -sI https://<VETA_PUBLIC_HOSTNAME>/v1/products | grep -i etag
+   ```
+
+   El número coincide con los productos publicados y activos. Un producto
+   que se despublica desaparece en la siguiente sincronización (cada minuto).
+
+**Rollback:** `sudo docker compose down` en el host de `veta-public` y quitar
+el reenvío de puertos del router; revocar el token en *Integraciones*. El
+ERP no cambia.
+
+## 17. Rotación de tokens de servicio
+
+Rote el token de `veta-public` al menos una vez al año, si alguien que lo
+conoció deja la empresa o si sospecha que se filtró.
+
+1. Emita un token nuevo (*Integraciones* o `veta admin issue-token`).
+2. En el host de `veta-public`, cambie `VETA_PUBLIC_TOKEN` en `.env` y
+   ejecute `sudo docker compose up -d` (recrea el contenedor).
+3. Compruebe que sincroniza: `sudo docker compose logs --since 5m veta-public`
+   sin errores 401, y `curl` del paso 16.6.
+4. Revoque el token anterior en *Integraciones* (pide confirmación). El
+   "Último uso" del token viejo deja de avanzar.
+
+Mientras los pasos 2 y 3 no terminen, `veta-public` sigue sirviendo su copia
+en memoria y en disco (se marca como vieja a los 15 minutos), así que la web
+no se cae durante la rotación.
+
 ## Certificado raíz de Caddy (`tls internal`)
 
 Caddy firma el certificado de `veta.supellex.lan` con su propia CA. La raíz
@@ -1151,12 +1313,16 @@ instalarla en todos los equipos.
 | Llega una alerta `veta-backup…FAILED` | `journalctl -u veta-backup.service -u veta-backup-check.service -n 50` | corrija la causa y ejecute `sudo systemctl start veta-backup.service` o `veta-backup-check.service` hasta que pase |
 | `upgrade.sh` dice `rollback image … is not present locally` | la imagen de la versión actual se borró (`docker image prune`) | reconstrúyala: `git checkout <versión actual> && sudo docker compose build veta`, luego vuelva a la nueva |
 | `restore-test.sh` dice `not enough free space` | el disco de Docker no tiene espacio para la copia de prueba | libere espacio (`docker system df`) o amplíe el disco |
+| `veta import shopify` dice `no such file` | el directorio no está montado en el contenedor | use `-v /srv/shopify:/snapshot:ro` y `--dir /snapshot` |
+| `veta-public` responde datos viejos | `sudo docker compose logs veta-public` (en su host): 401 = token revocado, error TLS = `erp-ca.crt` equivocado, timeout = ACL de Tailscale | corrija y `sudo docker compose up -d` |
 | El `vzdump` tarda horas | primer respaldo completo por la VPN | normal la primera vez; luego es incremental. Si la VM se apaga, el *dirty bitmap* se pierde y el siguiente vuelve a leer todo el disco (solo envía lo que cambió) |
 
 ## Rollback (resumen)
 
 | Cambio | Cómo volver |
 |---|---|
+| Importación de Shopify (15) | restaurar el respaldo `full` previo como en 11.2 (`--set=<ETIQUETA>`) |
+| `veta-public` (16) | `docker compose down` en su host, quitar el reenvío 80/443 y revocar el token |
 | Firewall (paso 3) | `enable: 0` en `cluster.fw` / `<VMID>.fw`, o restaurar `/root/firewall.bak.*` |
 | Actualización de Veta | automático en `upgrade.sh`; manual: poner `VETA_VERSION=$(cat deploy/.previous-version)` en `.env` y `sudo deploy/scripts/up.sh`; datos: 11.2 con `--set` |
 | Datos de PostgreSQL | 11.2 a una hora anterior (con `--target-timeline=current` si ya hubo una restauración) o el `vzdump` protegido |

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -627,7 +628,7 @@ func TestAuthMe_IncludesPermissionsAndSedes(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if body.AllSedes || len(body.Sedes) != 1 || body.Sedes[0] != baq.String() || len(body.Permissions) == 0 || body.Permissions[0] != "core.sedes.ver" {
+	if body.AllSedes || len(body.Sedes) != 1 || body.Sedes[0] != baq.String() || !slices.Contains(body.Permissions, "core.sedes.ver") {
 		t.Fatalf("me: %s", rec.Body)
 	}
 	admin := s.user("admin_sistema")

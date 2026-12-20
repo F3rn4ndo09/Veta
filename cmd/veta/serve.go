@@ -17,16 +17,22 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/f3rn4ndo09/veta/internal/catalog"
+	"github.com/f3rn4ndo09/veta/internal/core/bodegas"
 	"github.com/f3rn4ndo09/veta/internal/core/sedes"
 	"github.com/f3rn4ndo09/veta/internal/core/terceros"
+	"github.com/f3rn4ndo09/veta/internal/inventory"
+	"github.com/f3rn4ndo09/veta/internal/platform/apitokens"
 	"github.com/f3rn4ndo09/veta/internal/platform/audit"
 	"github.com/f3rn4ndo09/veta/internal/platform/auth"
 	"github.com/f3rn4ndo09/veta/internal/platform/config"
 	"github.com/f3rn4ndo09/veta/internal/platform/crypto"
 	"github.com/f3rn4ndo09/veta/internal/platform/db"
+	"github.com/f3rn4ndo09/veta/internal/platform/files"
 	"github.com/f3rn4ndo09/veta/internal/platform/httpx"
 	"github.com/f3rn4ndo09/veta/internal/platform/rbac"
 	"github.com/f3rn4ndo09/veta/internal/platform/users"
+	"github.com/f3rn4ndo09/veta/internal/storefront"
 	"github.com/f3rn4ndo09/veta/internal/web"
 )
 
@@ -72,6 +78,31 @@ func buildMux(cfg config.Config, pool *pgxpool.Pool) http.Handler {
 	rbac.NewHandler(rbac.NewService(pool)).Register(mux, guard)
 	sedes.NewHandler(sedes.NewService(pool)).Register(mux, guard)
 	terceros.NewHandler(terceros.NewService(pool)).Register(mux, guard)
+	// inventory.Checker blocks deactivating a bodega with stock and changing
+	// the item type of a product with movements.
+	bodegaSvc := bodegas.NewService(pool).WithStockChecker(inventory.Checker{})
+	bodegas.NewHandler(bodegaSvc).Register(mux, guard)
+	fileStore := files.NewStore(pool, cfg.FilesDir)
+	files.NewHandler(fileStore).Register(mux, guard)
+	// canIn answers permission checks made inside handlers: in one sede, or
+	// in any sede when sede is nil (e.g. publishing a product).
+	canIn := func(r *http.Request, perm string, sede *uuid.UUID) (bool, error) {
+		u, ok := auth.CurrentUser(r.Context())
+		if !ok {
+			return false, nil
+		}
+		return authz.Can(r.Context(), u.ID, rbac.Permission(perm), sede)
+	}
+	can := func(r *http.Request, perm string) (bool, error) { return canIn(r, perm, nil) }
+	inventorySvc := inventory.NewService(pool)
+	catalogSvc := catalog.NewService(pool).WithMovementChecker(inventory.Checker{})
+	catalog.NewHandler(catalog.HandlerDeps{Service: catalogSvc, Can: can, Costs: inventorySvc.AvgCosts}).Register(mux, guard)
+	inventory.NewHandler(inventory.HandlerDeps{Service: inventorySvc, Can: canIn}).Register(mux, guard)
+	// Service tokens: administered by people with sistema.integraciones.*,
+	// used by veta-public on the internal, session-less, read-only routes.
+	tokenSvc := apitokens.NewService(pool)
+	apitokens.NewHandler(tokenSvc).Register(mux, guard)
+	storefront.NewHandler(storefront.NewService(pool), fileStore).Register(mux, apitokens.Middleware(tokenSvc, apitokens.ScopeCatalogRead))
 	mux.Handle("GET /api/v1/audit", guard(string(rbac.AuditoriaVer))(audit.Handler(pool)))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

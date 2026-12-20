@@ -75,6 +75,9 @@ services:
     <<: [*veta-image, *veta-hardening]
     command: ["serve"]
     environment: *veta-env
+    # Product images (content-addressed). The only writable path besides /tmp.
+    volumes:
+      - veta-files:/var/lib/veta/files
     # Internal networks only: Veta never needs to reach the internet.
     networks: [backend, proxy]
     depends_on:
@@ -134,6 +137,7 @@ networks:
 
 volumes:
   pgdata:
+  veta-files:
   pgbackrest-repo:
   caddy-data:
   caddy-config:

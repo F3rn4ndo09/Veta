@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { NAV, visibleNav } from './nav'
+import { isActive, NAV, visibleNav } from './nav'
 
 const ALL = [
   'sistema.usuarios.ver', 'sistema.usuarios.crear', 'sistema.usuarios.editar', 'sistema.usuarios.desactivar',
@@ -42,9 +42,31 @@ describe('visibleNav', () => {
     expect(labels(visibleNav(NAV, ['core.sedes.ver']))).not.toContain('Usuarios y roles')
   })
 
+  it('shows "Catálogo e inventario" with operacion.catalogo.ver', () => {
+    const item = visibleNav(NAV, ['operacion.catalogo.ver']).flatMap((g) => g.items).find((i) => i.label === 'Catálogo e inventario')
+    expect(item?.path).toBe('/catalogo')
+    expect(labels(visibleNav(NAV, ['core.sedes.ver']))).not.toContain('Catálogo e inventario')
+  })
+
   it('does not mutate the input', () => {
     const before = JSON.stringify(NAV)
     visibleNav(NAV, [])
     expect(JSON.stringify(NAV)).toBe(before)
+  })
+  it('points "Catálogo e inventario" at /inventario for users with only operacion.inventario.ver', () => {
+    const item = visibleNav(NAV, ['operacion.inventario.ver']).flatMap((g) => g.items).find((i) => i.label === 'Catálogo e inventario')
+    expect(item?.path).toBe('/inventario')
+    expect(isActive(item!, '/inventario/kardex')).toBe(true)
+  })
+  it('enables "Integraciones" and no longer lists "Integraciones · Shopify"', () => {
+    const items = NAV.flatMap((g) => g.items)
+    expect(items.find((i) => i.label === 'Integraciones · Shopify')).toBeUndefined()
+    const item = visibleNav(NAV, ['sistema.integraciones.ver']).flatMap((g) => g.items).find((i) => i.label === 'Integraciones')
+    expect(item?.path).toBe('/integraciones')
+  })
+
+  it('shows "Bodegas" under Configuración with core.bodegas.ver', () => {
+    const group = visibleNav(NAV, ['core.bodegas.ver']).find((g) => g.label === 'Configuración')
+    expect(group?.items.map((i) => i.label)).toContain('Bodegas')
   })
 })

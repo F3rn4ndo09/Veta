@@ -11,6 +11,40 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type Adjustment struct {
+	ID           uuid.UUID
+	Number       int64
+	BodegaID     uuid.UUID
+	Reason       string
+	Status       string
+	CreatedBy    uuid.UUID
+	CreatedAt    pgtype.Timestamptz
+	DecidedBy    *uuid.UUID
+	DecidedAt    pgtype.Timestamptz
+	DecisionNote string
+}
+
+type AdjustmentLine struct {
+	AdjustmentID uuid.UUID
+	LineNo       int32
+	VariantID    uuid.UUID
+	Direction    string
+	Qty          pgtype.Numeric
+	UnitCost     pgtype.Numeric
+}
+
+type ApiToken struct {
+	ID         uuid.UUID
+	Name       string
+	Prefix     string
+	TokenHash  []byte
+	Scopes     []string
+	CreatedBy  *uuid.UUID
+	CreatedAt  pgtype.Timestamptz
+	LastUsedAt pgtype.Timestamptz
+	RevokedAt  pgtype.Timestamptz
+}
+
 type AuditLog struct {
 	ID        int64
 	At        pgtype.Timestamptz
@@ -25,12 +59,79 @@ type AuditLog struct {
 	After     []byte
 }
 
+type Bodega struct {
+	ID     uuid.UUID
+	Code   string
+	Name   string
+	SedeID uuid.UUID
+	Active bool
+}
+
+type Category struct {
+	ID         uuid.UUID
+	Code       string
+	Name       string
+	ParentID   *uuid.UUID
+	Position   int32
+	Active     bool
+	LastSkuSeq int32
+}
+
+type File struct {
+	Sha256       string
+	ContentType  string
+	Size         int64
+	OriginalName string
+	Width        pgtype.Int4
+	Height       pgtype.Int4
+	CreatedAt    pgtype.Timestamptz
+	CreatedBy    *uuid.UUID
+}
+
 type MfaRecoveryCode struct {
 	ID        uuid.UUID
 	UserID    uuid.UUID
 	CodeHash  string
 	UsedAt    pgtype.Timestamptz
 	CreatedAt pgtype.Timestamptz
+}
+
+type PriceList struct {
+	ID          uuid.UUID
+	Code        string
+	Name        string
+	IncludesTax bool
+}
+
+type Product struct {
+	ID           uuid.UUID
+	CategoryID   uuid.UUID
+	Name         string
+	Slug         string
+	Description  string
+	ItemType     string
+	Unit         string
+	LeadTimeDays pgtype.Int4
+	TaxRate      pgtype.Numeric
+	Materials    string
+	Dimensions   string
+	Spaces       []string
+	Collections  []string
+	Published    bool
+	Active       bool
+	ShopifyID    pgtype.Int8
+	SkuSeq       int32
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}
+
+type ProductImage struct {
+	ID         uuid.UUID
+	ProductID  uuid.UUID
+	VariantID  *uuid.UUID
+	FileSha256 string
+	Position   int32
+	Alt        string
 }
 
 type Role struct {
@@ -68,6 +169,28 @@ type Session struct {
 	UserAgent  string
 }
 
+type StockBalance struct {
+	BodegaID  uuid.UUID
+	VariantID uuid.UUID
+	OnHand    pgtype.Numeric
+	InTransit pgtype.Numeric
+}
+
+type StockMovement struct {
+	ID           int64
+	At           pgtype.Timestamptz
+	BodegaID     uuid.UUID
+	VariantID    uuid.UUID
+	Kind         string
+	Qty          pgtype.Numeric
+	UnitCost     pgtype.Numeric
+	BalanceAfter pgtype.Numeric
+	AvgCostAfter pgtype.Numeric
+	RefType      string
+	RefID        *uuid.UUID
+	UserID       *uuid.UUID
+}
+
 type Tercero struct {
 	ID                  uuid.UUID
 	DocType             string
@@ -97,6 +220,29 @@ type Tercero struct {
 	DisplayName         pgtype.Text
 }
 
+type Transfer struct {
+	ID           uuid.UUID
+	Number       int64
+	FromBodegaID uuid.UUID
+	ToBodegaID   uuid.UUID
+	Status       string
+	Note         string
+	DispatchedBy uuid.UUID
+	DispatchedAt pgtype.Timestamptz
+	ReceivedBy   *uuid.UUID
+	ReceivedAt   pgtype.Timestamptz
+	CancelledBy  *uuid.UUID
+	CancelledAt  pgtype.Timestamptz
+}
+
+type TransferLine struct {
+	TransferID uuid.UUID
+	LineNo     int32
+	VariantID  uuid.UUID
+	Qty        pgtype.Numeric
+	UnitCost   pgtype.Numeric
+}
+
 type User struct {
 	ID           uuid.UUID
 	Email        string
@@ -117,4 +263,29 @@ type UserRole struct {
 	UserID uuid.UUID
 	RoleID uuid.UUID
 	SedeID *uuid.UUID
+}
+
+type Variant struct {
+	ID         uuid.UUID
+	ProductID  uuid.UUID
+	Sku        string
+	Attributes []byte
+	Position   int32
+	Active     bool
+	ShopifyID  pgtype.Int8
+}
+
+type VariantCost struct {
+	VariantID uuid.UUID
+	AvgCost   pgtype.Numeric
+	QtyTotal  pgtype.Numeric
+}
+
+type VariantPrice struct {
+	VariantID   uuid.UUID
+	PriceListID uuid.UUID
+	Price       pgtype.Numeric
+	ValidFrom   pgtype.Date
+	CreatedAt   pgtype.Timestamptz
+	CreatedBy   *uuid.UUID
 }

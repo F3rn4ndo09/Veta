@@ -52,6 +52,19 @@ func TestLoad_Defaults(t *testing.T) {
 	if cfg.LoginRatePerMin != 10 || cfg.LoginRateBurst != 10 {
 		t.Errorf("login rate = %d/min burst %d", cfg.LoginRatePerMin, cfg.LoginRateBurst)
 	}
+	if cfg.FilesDir != "/var/lib/veta/files" {
+		t.Errorf("FilesDir = %q", cfg.FilesDir)
+	}
+}
+
+func TestLoad_FilesDir(t *testing.T) {
+	cfg, err := Load(env(map[string]string{"VETA_DATABASE_URL": "postgres://x", "VETA_ENCRYPTION_KEY": key(32), "VETA_FILES_DIR": "/data/files"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.FilesDir != "/data/files" {
+		t.Errorf("FilesDir = %q", cfg.FilesDir)
+	}
 }
 
 func TestLoad_LoginRate(t *testing.T) {

@@ -9,11 +9,14 @@
 export class ApiError extends Error {
   readonly status: number
   readonly code: string
-  constructor(status: number, code: string, message: string) {
+  /** The parsed response body, for errors that carry more than code and message. */
+  readonly data: unknown
+  constructor(status: number, code: string, message: string, data: unknown = null) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
+    this.data = data
   }
 }
 
@@ -36,7 +39,10 @@ const NETWORK = 'No se pudo conectar con el servidor. Revise su conexión.'
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const init: RequestInit = { method, credentials: 'same-origin', headers: { Accept: 'application/json' } }
-  if (body !== undefined) {
+  if (body instanceof FormData) {
+    // The browser sets the multipart boundary itself.
+    init.body = body
+  } else if (body !== undefined) {
     init.headers = { ...init.headers, 'Content-Type': 'application/json' }
     init.body = JSON.stringify(body)
   }
@@ -56,7 +62,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   if (res.ok) return data as T
 
   const detail = (data as { error?: { code?: string; message?: string } } | null)?.error
-  const err = new ApiError(res.status, detail?.code ?? 'unknown', detail?.message || GENERIC)
+  const err = new ApiError(res.status, detail?.code ?? 'unknown', detail?.message || GENERIC, data)
   if (res.status === 401 && !FORM_401.has(err.code)) handlers.onUnauthenticated()
   if (res.status === 403 && err.code === 'mfa_enrollment_required') handlers.onMfaEnrollment()
   throw err
@@ -67,6 +73,13 @@ export const api = {
   post: <T>(path: string, body?: unknown) => request<T>('POST', path, body ?? {}),
   patch: <T>(path: string, body: unknown) => request<T>('PATCH', path, body),
   put: <T>(path: string, body: unknown) => request<T>('PUT', path, body),
+  del: <T>(path: string) => request<T>('DELETE', path),
+  /** Multipart upload of one file in the field "file". */
+  upload: <T>(path: string, file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return request<T>('POST', path, form)
+  },
 }
 
 /** Builds a query string, skipping empty values. */

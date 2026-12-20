@@ -1,0 +1,29 @@
+{
+ "collections": [
+  {
+   "id": 278509486159,
+   "title": "Camas",
+   "handle": "camas"
+  },
+  {
+   "id": 302107295823,
+   "title": "Colección Wanderlust",
+   "handle": "coleccion-wanderlust"
+  },
+  {
+   "id": 497382326351,
+   "title": "Nocheros",
+   "handle": "nocheros"
+  },
+  {
+   "id": 278509420623,
+   "title": "Sofás",
+   "handle": "sofas"
+  },
+  {
+   "id": 316786016335,
+   "title": "Todos los productos",
+   "handle": "todos-los-productos"
+  }
+ ]
+}

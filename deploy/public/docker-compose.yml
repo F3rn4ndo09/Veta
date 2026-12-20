@@ -1,0 +1,92 @@
+# veta-public: the website's read-only catalog API, on its own VM or LXC
+# exposed to the internet (spec 10). It reaches the ERP only over Tailscale.
+#
+#   cp .env.example .env && chmod 600 .env   # then fill it in
+#   cp /path/to/erp-caddy-root.crt ./erp-ca.crt  # root of the ERP's Caddy CA
+#   docker compose up -d
+#
+# Caddy gets a public certificate (ACME) for VETA_PUBLIC_HOSTNAME: ports 80
+# and 443 of this host must be reachable from the internet. Nothing else is
+# published; veta-public itself listens only on the internal network.
+name: veta-public
+
+services:
+  veta-public:
+    image: ${VETA_PUBLIC_IMAGE:-ghcr.io/f3rn4ndo09/veta-public}:${VETA_VERSION:?set VETA_VERSION in .env}
+    build:
+      context: ../..
+      dockerfile: deploy/public/Dockerfile
+      args:
+        VERSION: ${VETA_VERSION}
+    environment:
+      VETA_PUBLIC_UPSTREAM: ${VETA_PUBLIC_UPSTREAM:?set VETA_PUBLIC_UPSTREAM in .env}
+      VETA_PUBLIC_TOKEN: ${VETA_PUBLIC_TOKEN:?set VETA_PUBLIC_TOKEN in .env}
+      VETA_PUBLIC_CA_FILE: /etc/veta-public/erp-ca.crt
+      VETA_PUBLIC_ALLOWED_ORIGINS: ${VETA_PUBLIC_ALLOWED_ORIGINS:-}
+      VETA_PUBLIC_RATE_PER_MIN: ${VETA_PUBLIC_RATE_PER_MIN:-120}
+      # Only Caddy may set X-Forwarded-For: its fixed IP on the proxy network.
+      VETA_PUBLIC_TRUSTED_PROXIES: ${VETA_PUBLIC_CADDY_IP:-172.31.250.10}/32
+    # The ERP's internal name resolves to its Tailscale IP; the host routes
+    # 100.64.0.0/10 through tailscale0.
+    extra_hosts:
+      - "${VETA_PUBLIC_UPSTREAM_HOST:?set VETA_PUBLIC_UPSTREAM_HOST in .env}:${VETA_PUBLIC_UPSTREAM_IP:?set VETA_PUBLIC_UPSTREAM_IP in .env}"
+    volumes:
+      - ./erp-ca.crt:/etc/veta-public/erp-ca.crt:ro
+      - cache:/var/cache/veta-public
+    networks:
+      # upstream: outbound to the ERP over the host's Tailscale route.
+      upstream: {}
+      proxy:
+        ipv4_address: ${VETA_PUBLIC_APP_IP:-172.31.250.20}
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2.11
+    environment:
+      VETA_PUBLIC_HOSTNAME: ${VETA_PUBLIC_HOSTNAME:?set VETA_PUBLIC_HOSTNAME in .env}
+      VETA_PUBLIC_ACME_EMAIL: ${VETA_PUBLIC_ACME_EMAIL:?set VETA_PUBLIC_ACME_EMAIL in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      edge: {}
+      proxy:
+        ipv4_address: ${VETA_PUBLIC_CADDY_IP:-172.31.250.10}
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/healthz"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    depends_on:
+      veta-public:
+        condition: service_healthy
+    restart: unless-stopped
+
+networks:
+  # Caddy and veta-public only, without a route outside the host.
+  proxy:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${VETA_PUBLIC_PROXY_SUBNET:-172.31.250.0/28}
+  # veta-public's way out (to the ERP through Tailscale).
+  upstream: {}
+  # Caddy's published ports and ACME.
+  edge: {}
+
+volumes:
+  cache:
+  caddy-data:
+  caddy-config:

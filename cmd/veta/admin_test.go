@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/f3rn4ndo09/veta/internal/platform/apitokens"
 	"github.com/f3rn4ndo09/veta/internal/platform/auth"
 	"github.com/f3rn4ndo09/veta/internal/platform/db/testdb"
 	"github.com/f3rn4ndo09/veta/internal/platform/password"
@@ -123,5 +124,31 @@ func TestAdminResetPasswordAndMFA_CLI(t *testing.T) {
 		if agent != "cli" || rid != "cli" || uid != nil {
 			t.Fatalf("%s actor: %q %q %v", action, agent, rid, uid)
 		}
+	}
+}
+
+func TestAdminIssueToken_CLI(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	var out, errb bytes.Buffer
+	if code := adminIssueToken(ctx, pool, "smoke", []string{"catalog:read"}, &out, &errb); code != 0 {
+		t.Fatalf("exit %d: %s", code, errb.String())
+	}
+	plain := strings.TrimSpace(out.String())
+	if strings.Count(out.String(), "\n") != 1 || !strings.HasPrefix(plain, "vt_") {
+		t.Fatalf("stdout must hold only the token line, got %q", out.String())
+	}
+	tok, err := apitokens.NewService(pool).Verify(ctx, plain)
+	if err != nil || tok.Name != "smoke" || len(tok.Scopes) != 1 || tok.Scopes[0] != apitokens.ScopeCatalogRead {
+		t.Fatalf("verify: %+v %v", tok, err)
+	}
+	var agent string
+	if err := pool.QueryRow(ctx, `SELECT user_agent FROM audit_log WHERE action='api_token.issue'`).Scan(&agent); err != nil || agent != "cli" {
+		t.Fatalf("audit actor %q: %v", agent, err)
+	}
+	out.Reset()
+	errb.Reset()
+	if code := adminIssueToken(ctx, pool, "otro", []string{"catalog:write"}, &out, &errb); code == 0 || out.Len() != 0 || errb.Len() == 0 {
+		t.Fatalf("unknown scope: exit %d out %q err %q", code, out.String(), errb.String())
 	}
 }
