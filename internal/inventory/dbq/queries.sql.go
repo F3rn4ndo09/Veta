@@ -137,6 +137,28 @@ func (q *Queries) CountAdjustments(ctx context.Context, arg CountAdjustmentsPara
 	return count, err
 }
 
+const countStockRows = `-- name: CountStockRows :one
+SELECT count(*) FROM stock_balances sb
+JOIN variants v ON v.id = sb.variant_id
+JOIN products p ON p.id = v.product_id
+WHERE sb.bodega_id = ANY($1::uuid[])
+  AND (NOT $2::boolean OR sb.on_hand > 0 OR sb.in_transit > 0)
+  AND ($3::text = '' OR v.sku ILIKE $3::text OR p.name ILIKE $3::text)
+`
+
+type CountStockRowsParams struct {
+	BodegaIds     []uuid.UUID
+	OnlyWithStock bool
+	Pattern       string
+}
+
+func (q *Queries) CountStockRows(ctx context.Context, arg CountStockRowsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countStockRows, arg.BodegaIds, arg.OnlyWithStock, arg.Pattern)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countTransfers = `-- name: CountTransfers :one
 SELECT count(*) FROM transfers t
 WHERE (t.from_bodega_id = ANY($1::uuid[]) OR t.to_bodega_id = ANY($1::uuid[]))
@@ -438,6 +460,91 @@ func (q *Queries) InsertTransferLine(ctx context.Context, arg InsertTransferLine
 	return err
 }
 
+const kardexOpening = `-- name: KardexOpening :one
+SELECT COALESCE(sum(qty), 0)::numeric(14,3) FROM stock_movements
+WHERE variant_id = $1 AND bodega_id = ANY($2::uuid[]) AND at < $3::timestamptz
+`
+
+type KardexOpeningParams struct {
+	VariantID uuid.UUID
+	BodegaIds []uuid.UUID
+	Since     pgtype.Timestamptz
+}
+
+func (q *Queries) KardexOpening(ctx context.Context, arg KardexOpeningParams) (pgtype.Numeric, error) {
+	row := q.db.QueryRow(ctx, kardexOpening, arg.VariantID, arg.BodegaIds, arg.Since)
+	var column_1 pgtype.Numeric
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const kardexRows = `-- name: KardexRows :many
+SELECT m.id, m.at, m.kind, m.bodega_id, b.code AS bodega_code, m.qty, m.unit_cost, m.ref_type, m.ref_id, m.user_id
+FROM stock_movements m JOIN bodegas b ON b.id = m.bodega_id
+WHERE m.variant_id = $1 AND m.bodega_id = ANY($2::uuid[])
+  AND m.at >= $3::timestamptz AND m.at < $4::timestamptz
+ORDER BY m.at, m.id
+LIMIT $5
+`
+
+type KardexRowsParams struct {
+	VariantID uuid.UUID
+	BodegaIds []uuid.UUID
+	Since     pgtype.Timestamptz
+	Until     pgtype.Timestamptz
+	Lim       int32
+}
+
+type KardexRowsRow struct {
+	ID         int64
+	At         pgtype.Timestamptz
+	Kind       string
+	BodegaID   uuid.UUID
+	BodegaCode string
+	Qty        pgtype.Numeric
+	UnitCost   pgtype.Numeric
+	RefType    string
+	RefID      *uuid.UUID
+	UserID     *uuid.UUID
+}
+
+func (q *Queries) KardexRows(ctx context.Context, arg KardexRowsParams) ([]KardexRowsRow, error) {
+	rows, err := q.db.Query(ctx, kardexRows,
+		arg.VariantID,
+		arg.BodegaIds,
+		arg.Since,
+		arg.Until,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []KardexRowsRow
+	for rows.Next() {
+		var i KardexRowsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.At,
+			&i.Kind,
+			&i.BodegaID,
+			&i.BodegaCode,
+			&i.Qty,
+			&i.UnitCost,
+			&i.RefType,
+			&i.RefID,
+			&i.UserID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAdjustments = `-- name: ListAdjustments :many
 SELECT a.id, a.number, a.bodega_id, b.code AS bodega_code, a.reason, a.status, a.created_by, a.created_at,
        a.decided_by, a.decided_at,
@@ -737,6 +844,75 @@ func (q *Queries) SetCost(ctx context.Context, arg SetCostParams) error {
 	return err
 }
 
+const stockRows = `-- name: StockRows :many
+SELECT sb.bodega_id, b.code AS bodega_code, sb.variant_id, v.sku, p.name AS product_name,
+       sb.on_hand, sb.in_transit, COALESCE(vc.avg_cost, 0)::numeric(18,4) AS avg_cost
+FROM stock_balances sb
+JOIN bodegas b ON b.id = sb.bodega_id
+JOIN variants v ON v.id = sb.variant_id
+JOIN products p ON p.id = v.product_id
+LEFT JOIN variant_costs vc ON vc.variant_id = sb.variant_id
+WHERE sb.bodega_id = ANY($1::uuid[])
+  AND (NOT $2::boolean OR sb.on_hand > 0 OR sb.in_transit > 0)
+  AND ($3::text = '' OR v.sku ILIKE $3::text OR p.name ILIKE $3::text)
+ORDER BY p.name, v.sku, b.code
+LIMIT $5 OFFSET $4
+`
+
+type StockRowsParams struct {
+	BodegaIds     []uuid.UUID
+	OnlyWithStock bool
+	Pattern       string
+	Off           int32
+	Lim           int32
+}
+
+type StockRowsRow struct {
+	BodegaID    uuid.UUID
+	BodegaCode  string
+	VariantID   uuid.UUID
+	Sku         string
+	ProductName string
+	OnHand      pgtype.Numeric
+	InTransit   pgtype.Numeric
+	AvgCost     pgtype.Numeric
+}
+
+func (q *Queries) StockRows(ctx context.Context, arg StockRowsParams) ([]StockRowsRow, error) {
+	rows, err := q.db.Query(ctx, stockRows,
+		arg.BodegaIds,
+		arg.OnlyWithStock,
+		arg.Pattern,
+		arg.Off,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StockRowsRow
+	for rows.Next() {
+		var i StockRowsRow
+		if err := rows.Scan(
+			&i.BodegaID,
+			&i.BodegaCode,
+			&i.VariantID,
+			&i.Sku,
+			&i.ProductName,
+			&i.OnHand,
+			&i.InTransit,
+			&i.AvgCost,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const transferLines = `-- name: TransferLines :many
 SELECT l.transfer_id, l.line_no, l.variant_id, l.qty, l.unit_cost, v.sku, p.name AS product_name
 FROM transfer_lines l
@@ -773,6 +949,80 @@ func (q *Queries) TransferLines(ctx context.Context, transferID uuid.UUID) ([]Tr
 			&i.UnitCost,
 			&i.Sku,
 			&i.ProductName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const valuationRows = `-- name: ValuationRows :many
+WITH m AS (
+    SELECT id, at, bodega_id, variant_id, kind, qty, unit_cost, balance_after, avg_cost_after, ref_type, ref_id, user_id FROM stock_movements WHERE at < $2::timestamptz
+), cost AS (
+    SELECT DISTINCT ON (variant_id) variant_id, avg_cost_after FROM m ORDER BY variant_id, at DESC, id DESC
+), onhand AS (
+    SELECT bodega_id, variant_id, sum(qty) AS qty FROM m GROUP BY bodega_id, variant_id
+), transit AS (
+    SELECT t.to_bodega_id AS bodega_id, m.variant_id, -sum(m.qty) AS qty
+    FROM m JOIN transfers t ON t.id = m.ref_id
+    WHERE m.ref_type = 'traslado'
+    GROUP BY t.to_bodega_id, m.variant_id
+), k AS (
+    SELECT bodega_id, variant_id FROM onhand UNION SELECT bodega_id, variant_id FROM transit
+)
+SELECT k.bodega_id, b.code AS bodega_code, c.code AS category_code, c.name AS category_name,
+       COALESCE(o.qty, 0)::numeric(14,3) AS on_hand, COALESCE(tr.qty, 0)::numeric(14,3) AS in_transit,
+       COALESCE(cost.avg_cost_after, 0)::numeric(18,4) AS avg_cost
+FROM k
+JOIN bodegas b ON b.id = k.bodega_id
+JOIN variants v ON v.id = k.variant_id
+JOIN products p ON p.id = v.product_id
+JOIN categories c ON c.id = p.category_id
+LEFT JOIN onhand o ON o.bodega_id = k.bodega_id AND o.variant_id = k.variant_id
+LEFT JOIN transit tr ON tr.bodega_id = k.bodega_id AND tr.variant_id = k.variant_id
+LEFT JOIN cost ON cost.variant_id = k.variant_id
+WHERE k.bodega_id = ANY($1::uuid[])
+`
+
+type ValuationRowsParams struct {
+	BodegaIds []uuid.UUID
+	Cutoff    pgtype.Timestamptz
+}
+
+type ValuationRowsRow struct {
+	BodegaID     uuid.UUID
+	BodegaCode   string
+	CategoryCode string
+	CategoryName string
+	OnHand       pgtype.Numeric
+	InTransit    pgtype.Numeric
+	AvgCost      pgtype.Numeric
+}
+
+// Stock and cost reconstructed from the ledger as of a cutoff instant.
+// In-transit quantities belong to the destination of their transfer.
+func (q *Queries) ValuationRows(ctx context.Context, arg ValuationRowsParams) ([]ValuationRowsRow, error) {
+	rows, err := q.db.Query(ctx, valuationRows, arg.BodegaIds, arg.Cutoff)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ValuationRowsRow
+	for rows.Next() {
+		var i ValuationRowsRow
+		if err := rows.Scan(
+			&i.BodegaID,
+			&i.BodegaCode,
+			&i.CategoryCode,
+			&i.CategoryName,
+			&i.OnHand,
+			&i.InTransit,
+			&i.AvgCost,
 		); err != nil {
 			return nil, err
 		}

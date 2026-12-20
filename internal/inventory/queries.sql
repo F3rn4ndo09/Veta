@@ -141,3 +141,67 @@ LIMIT sqlc.arg('lim') OFFSET sqlc.arg('off');
 SELECT count(*) FROM transfers t
 WHERE (t.from_bodega_id = ANY(sqlc.arg('bodega_ids')::uuid[]) OR t.to_bodega_id = ANY(sqlc.arg('bodega_ids')::uuid[]))
   AND (sqlc.narg('status')::text IS NULL OR t.status = sqlc.narg('status'));
+
+-- name: StockRows :many
+SELECT sb.bodega_id, b.code AS bodega_code, sb.variant_id, v.sku, p.name AS product_name,
+       sb.on_hand, sb.in_transit, COALESCE(vc.avg_cost, 0)::numeric(18,4) AS avg_cost
+FROM stock_balances sb
+JOIN bodegas b ON b.id = sb.bodega_id
+JOIN variants v ON v.id = sb.variant_id
+JOIN products p ON p.id = v.product_id
+LEFT JOIN variant_costs vc ON vc.variant_id = sb.variant_id
+WHERE sb.bodega_id = ANY(sqlc.arg('bodega_ids')::uuid[])
+  AND (NOT sqlc.arg('only_with_stock')::boolean OR sb.on_hand > 0 OR sb.in_transit > 0)
+  AND (sqlc.arg('pattern')::text = '' OR v.sku ILIKE sqlc.arg('pattern')::text OR p.name ILIKE sqlc.arg('pattern')::text)
+ORDER BY p.name, v.sku, b.code
+LIMIT sqlc.arg('lim') OFFSET sqlc.arg('off');
+
+-- name: CountStockRows :one
+SELECT count(*) FROM stock_balances sb
+JOIN variants v ON v.id = sb.variant_id
+JOIN products p ON p.id = v.product_id
+WHERE sb.bodega_id = ANY(sqlc.arg('bodega_ids')::uuid[])
+  AND (NOT sqlc.arg('only_with_stock')::boolean OR sb.on_hand > 0 OR sb.in_transit > 0)
+  AND (sqlc.arg('pattern')::text = '' OR v.sku ILIKE sqlc.arg('pattern')::text OR p.name ILIKE sqlc.arg('pattern')::text);
+
+-- name: KardexOpening :one
+SELECT COALESCE(sum(qty), 0)::numeric(14,3) FROM stock_movements
+WHERE variant_id = $1 AND bodega_id = ANY(sqlc.arg('bodega_ids')::uuid[]) AND at < sqlc.arg('since')::timestamptz;
+
+-- name: KardexRows :many
+SELECT m.id, m.at, m.kind, m.bodega_id, b.code AS bodega_code, m.qty, m.unit_cost, m.ref_type, m.ref_id, m.user_id
+FROM stock_movements m JOIN bodegas b ON b.id = m.bodega_id
+WHERE m.variant_id = $1 AND m.bodega_id = ANY(sqlc.arg('bodega_ids')::uuid[])
+  AND m.at >= sqlc.arg('since')::timestamptz AND m.at < sqlc.arg('until')::timestamptz
+ORDER BY m.at, m.id
+LIMIT sqlc.arg('lim');
+
+-- name: ValuationRows :many
+-- Stock and cost reconstructed from the ledger as of a cutoff instant.
+-- In-transit quantities belong to the destination of their transfer.
+WITH m AS (
+    SELECT * FROM stock_movements WHERE at < sqlc.arg('cutoff')::timestamptz
+), cost AS (
+    SELECT DISTINCT ON (variant_id) variant_id, avg_cost_after FROM m ORDER BY variant_id, at DESC, id DESC
+), onhand AS (
+    SELECT bodega_id, variant_id, sum(qty) AS qty FROM m GROUP BY bodega_id, variant_id
+), transit AS (
+    SELECT t.to_bodega_id AS bodega_id, m.variant_id, -sum(m.qty) AS qty
+    FROM m JOIN transfers t ON t.id = m.ref_id
+    WHERE m.ref_type = 'traslado'
+    GROUP BY t.to_bodega_id, m.variant_id
+), k AS (
+    SELECT bodega_id, variant_id FROM onhand UNION SELECT bodega_id, variant_id FROM transit
+)
+SELECT k.bodega_id, b.code AS bodega_code, c.code AS category_code, c.name AS category_name,
+       COALESCE(o.qty, 0)::numeric(14,3) AS on_hand, COALESCE(tr.qty, 0)::numeric(14,3) AS in_transit,
+       COALESCE(cost.avg_cost_after, 0)::numeric(18,4) AS avg_cost
+FROM k
+JOIN bodegas b ON b.id = k.bodega_id
+JOIN variants v ON v.id = k.variant_id
+JOIN products p ON p.id = v.product_id
+JOIN categories c ON c.id = p.category_id
+LEFT JOIN onhand o ON o.bodega_id = k.bodega_id AND o.variant_id = k.variant_id
+LEFT JOIN transit tr ON tr.bodega_id = k.bodega_id AND tr.variant_id = k.variant_id
+LEFT JOIN cost ON cost.variant_id = k.variant_id
+WHERE k.bodega_id = ANY(sqlc.arg('bodega_ids')::uuid[]);

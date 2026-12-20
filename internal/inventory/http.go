@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
@@ -57,6 +58,144 @@ func (h *Handler) Register(mux *http.ServeMux, guard func(perm string) func(http
 	route("GET /api/v1/inventory/transfers/{id}", PermVer, h.getTransfer)
 	route("POST /api/v1/inventory/transfers/{id}/receive", PermTrasladar, h.closeTransfer(true))
 	route("POST /api/v1/inventory/transfers/{id}/cancel", PermTrasladar, h.closeTransfer(false))
+	route("GET /api/v1/inventory/stock", PermVer, h.stock)
+	route("GET /api/v1/inventory/kardex", PermVer, h.kardex(false))
+	route("GET /api/v1/inventory/kardex.csv", PermVer, h.kardex(true))
+	route("GET /api/v1/inventory/valuation", PermCostos, h.valuation)
+}
+
+// canSeeCosts reports whether the user may see costs (in any sede).
+func (h *Handler) canSeeCosts(r *http.Request) (bool, error) { return h.d.Can(r, PermCostos, nil) }
+
+func (h *Handler) stock(w http.ResponseWriter, r *http.Request) {
+	scopes, ok := h.visibleBodegas(w, r, PermVer)
+	if !ok {
+		return
+	}
+	f := StockFilter{BodegaIDs: ids(scopes), Q: r.URL.Query().Get("q")}
+	switch r.URL.Query().Get("only_with_stock") {
+	case "", "false":
+	case "true":
+		f.OnlyWithStock = true
+	default:
+		httpx.WriteError(w, http.StatusUnprocessableEntity, "only_with_stock", "only_with_stock debe ser true o false")
+		return
+	}
+	lf := ListFilter{}
+	if !pageParams(w, r, &lf) {
+		return
+	}
+	f.Limit, f.Offset = lf.Limit, lf.Offset
+	items, total, err := h.d.Service.Stock(r.Context(), f)
+	if h.fail(w, r, err) {
+		return
+	}
+	costs, err := h.canSeeCosts(r)
+	if h.fail(w, r, err) {
+		return
+	}
+	if costs {
+		for i := range items {
+			items[i].WithCosts()
+		}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
+}
+
+func dateParam(w http.ResponseWriter, r *http.Request, name string, def time.Time) (time.Time, bool) {
+	v := r.URL.Query().Get(name)
+	if v == "" {
+		return def, true
+	}
+	t, err := time.Parse(time.DateOnly, v)
+	if err != nil {
+		httpx.WriteError(w, http.StatusUnprocessableEntity, name, "La fecha debe tener el formato AAAA-MM-DD")
+		return time.Time{}, false
+	}
+	return t, true
+}
+
+// today is the current civil date in Bogotá.
+func today() time.Time {
+	y, m, d := time.Now().In(bogota).Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+}
+
+func (h *Handler) kardex(asCSV bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		qs := r.URL.Query()
+		variant, err := uuid.Parse(qs.Get("variant_id"))
+		if err != nil {
+			httpx.WriteError(w, http.StatusUnprocessableEntity, "variant_id", "variant_id es obligatorio")
+			return
+		}
+		kq := KardexQuery{VariantID: variant}
+		if v := qs.Get("bodega_id"); v != "" {
+			b, err := uuid.Parse(v)
+			if err != nil {
+				httpx.WriteError(w, http.StatusUnprocessableEntity, "bodega_id", "bodega_id inválido")
+				return
+			}
+			if !h.allowBodega(w, r, PermVer, b) {
+				return
+			}
+			kq.BodegaIDs = []uuid.UUID{b}
+		} else {
+			scopes, ok := h.visibleBodegas(w, r, PermVer)
+			if !ok {
+				return
+			}
+			kq.BodegaIDs = ids(scopes)
+		}
+		var ok bool
+		if kq.To, ok = dateParam(w, r, "to", today()); !ok {
+			return
+		}
+		if kq.From, ok = dateParam(w, r, "from", kq.To.AddDate(0, -1, 0)); !ok {
+			return
+		}
+		k, err := h.d.Service.Kardex(r.Context(), kq)
+		if h.fail(w, r, err) {
+			return
+		}
+		costs, err := h.canSeeCosts(r)
+		if h.fail(w, r, err) {
+			return
+		}
+		if asCSV {
+			w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+			w.Header().Set("Content-Disposition", `attachment; filename="kardex.csv"`)
+			w.Header().Set("Cache-Control", "no-store")
+			if err := WriteKardexCSV(w, k, costs); err != nil {
+				slog.ErrorContext(r.Context(), "kardex export failed mid-stream", "err", err, "request_id", httpx.RequestIDFrom(r.Context()))
+			}
+			return
+		}
+		if costs {
+			for i := range k.Rows {
+				k.Rows[i].WithCost()
+			}
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{
+			"opening": k.Opening.StringFixed(3), "closing": k.Closing.StringFixed(3), "rows": k.Rows,
+		})
+	}
+}
+
+func (h *Handler) valuation(w http.ResponseWriter, r *http.Request) {
+	at, ok := dateParam(w, r, "at", today())
+	if !ok {
+		return
+	}
+	scopes, ok := h.visibleBodegas(w, r, PermVer)
+	if !ok {
+		return
+	}
+	v, err := h.d.Service.Valuation(r.Context(), at, ids(scopes))
+	if h.fail(w, r, err) {
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, v)
 }
 
 // allow answers 403 unless the user holds perm in sede.
