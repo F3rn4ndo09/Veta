@@ -77,7 +77,10 @@ export const NAV: NavGroup[] = [
         label: 'Bitácora', path: '/bitacora', permission: 'sistema.auditoria.ver', enabled: true,
         description: 'Quién cambió qué, cuándo y desde dónde.',
       },
-      future('Integraciones · Shopify', '/integraciones', 'sistema.integraciones.ver'),
+      {
+        label: 'Integraciones', path: '/integraciones', permission: 'sistema.integraciones.ver', enabled: true,
+        description: 'Tokens de servicio para la web pública (veta-public).',
+      },
     ],
   },
   {
@@ -86,6 +89,10 @@ export const NAV: NavGroup[] = [
       {
         label: 'Sedes', path: '/sedes', permission: 'core.sedes.ver', enabled: true,
         description: 'Showrooms y bodegas: Barranquilla y Bogotá.',
+      },
+      {
+        label: 'Bodegas', path: '/bodegas', permission: 'core.bodegas.ver', enabled: true,
+        description: 'Bodegas de cada sede para existencias y traslados.',
       },
     ],
   },

@@ -58,4 +58,15 @@ describe('visibleNav', () => {
     expect(item?.path).toBe('/inventario')
     expect(isActive(item!, '/inventario/kardex')).toBe(true)
   })
+  it('enables "Integraciones" and no longer lists "Integraciones · Shopify"', () => {
+    const items = NAV.flatMap((g) => g.items)
+    expect(items.find((i) => i.label === 'Integraciones · Shopify')).toBeUndefined()
+    const item = visibleNav(NAV, ['sistema.integraciones.ver']).flatMap((g) => g.items).find((i) => i.label === 'Integraciones')
+    expect(item?.path).toBe('/integraciones')
+  })
+
+  it('shows "Bodegas" under Configuración with core.bodegas.ver', () => {
+    const group = visibleNav(NAV, ['core.bodegas.ver']).find((g) => g.label === 'Configuración')
+    expect(group?.items.map((i) => i.label)).toContain('Bodegas')
+  })
 })
