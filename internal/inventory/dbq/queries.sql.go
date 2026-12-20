@@ -12,6 +12,55 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const adjustmentLines = `-- name: AdjustmentLines :many
+SELECT l.adjustment_id, l.line_no, l.variant_id, l.direction, l.qty, l.unit_cost, v.sku, p.name AS product_name
+FROM adjustment_lines l
+JOIN variants v ON v.id = l.variant_id
+JOIN products p ON p.id = v.product_id
+WHERE l.adjustment_id = $1
+ORDER BY l.line_no
+`
+
+type AdjustmentLinesRow struct {
+	AdjustmentID uuid.UUID
+	LineNo       int32
+	VariantID    uuid.UUID
+	Direction    string
+	Qty          pgtype.Numeric
+	UnitCost     pgtype.Numeric
+	Sku          string
+	ProductName  string
+}
+
+func (q *Queries) AdjustmentLines(ctx context.Context, adjustmentID uuid.UUID) ([]AdjustmentLinesRow, error) {
+	rows, err := q.db.Query(ctx, adjustmentLines, adjustmentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AdjustmentLinesRow
+	for rows.Next() {
+		var i AdjustmentLinesRow
+		if err := rows.Scan(
+			&i.AdjustmentID,
+			&i.LineNo,
+			&i.VariantID,
+			&i.Direction,
+			&i.Qty,
+			&i.UnitCost,
+			&i.Sku,
+			&i.ProductName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const bodegaByCode = `-- name: BodegaByCode :one
 SELECT id, sede_id, active FROM bodegas WHERE code = $1
 `
@@ -40,6 +89,46 @@ func (q *Queries) BodegaHasStock(ctx context.Context, bodegaID uuid.UUID) (bool,
 	return exists, err
 }
 
+const countAdjustments = `-- name: CountAdjustments :one
+SELECT count(*) FROM adjustments a
+WHERE a.bodega_id = ANY($1::uuid[])
+  AND ($2::text IS NULL OR a.status = $2)
+`
+
+type CountAdjustmentsParams struct {
+	BodegaIds []uuid.UUID
+	Status    pgtype.Text
+}
+
+func (q *Queries) CountAdjustments(ctx context.Context, arg CountAdjustmentsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countAdjustments, arg.BodegaIds, arg.Status)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const decideAdjustment = `-- name: DecideAdjustment :exec
+UPDATE adjustments SET status = $2, decided_by = $3, decided_at = now(), decision_note = $4
+WHERE id = $1
+`
+
+type DecideAdjustmentParams struct {
+	ID           uuid.UUID
+	Status       string
+	DecidedBy    *uuid.UUID
+	DecisionNote string
+}
+
+func (q *Queries) DecideAdjustment(ctx context.Context, arg DecideAdjustmentParams) error {
+	_, err := q.db.Exec(ctx, decideAdjustment,
+		arg.ID,
+		arg.Status,
+		arg.DecidedBy,
+		arg.DecisionNote,
+	)
+	return err
+}
+
 const ensureBalance = `-- name: EnsureBalance :exec
 INSERT INTO stock_balances (bodega_id, variant_id) VALUES ($1, $2)
 ON CONFLICT (bodega_id, variant_id) DO NOTHING
@@ -61,6 +150,107 @@ INSERT INTO variant_costs (variant_id) VALUES ($1) ON CONFLICT (variant_id) DO N
 
 func (q *Queries) EnsureCost(ctx context.Context, variantID uuid.UUID) error {
 	_, err := q.db.Exec(ctx, ensureCost, variantID)
+	return err
+}
+
+const getAdjustment = `-- name: GetAdjustment :one
+SELECT a.id, a.number, a.bodega_id, a.reason, a.status, a.created_by, a.created_at, a.decided_by, a.decided_at, a.decision_note, b.code AS bodega_code, b.sede_id
+FROM adjustments a JOIN bodegas b ON b.id = a.bodega_id
+WHERE a.id = $1
+`
+
+type GetAdjustmentRow struct {
+	ID           uuid.UUID
+	Number       int64
+	BodegaID     uuid.UUID
+	Reason       string
+	Status       string
+	CreatedBy    uuid.UUID
+	CreatedAt    pgtype.Timestamptz
+	DecidedBy    *uuid.UUID
+	DecidedAt    pgtype.Timestamptz
+	DecisionNote string
+	BodegaCode   string
+	SedeID       uuid.UUID
+}
+
+func (q *Queries) GetAdjustment(ctx context.Context, id uuid.UUID) (GetAdjustmentRow, error) {
+	row := q.db.QueryRow(ctx, getAdjustment, id)
+	var i GetAdjustmentRow
+	err := row.Scan(
+		&i.ID,
+		&i.Number,
+		&i.BodegaID,
+		&i.Reason,
+		&i.Status,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.DecidedBy,
+		&i.DecidedAt,
+		&i.DecisionNote,
+		&i.BodegaCode,
+		&i.SedeID,
+	)
+	return i, err
+}
+
+const getBodega = `-- name: GetBodega :one
+SELECT id, code, name, sede_id, active FROM bodegas WHERE id = $1
+`
+
+func (q *Queries) GetBodega(ctx context.Context, id uuid.UUID) (Bodega, error) {
+	row := q.db.QueryRow(ctx, getBodega, id)
+	var i Bodega
+	err := row.Scan(
+		&i.ID,
+		&i.Code,
+		&i.Name,
+		&i.SedeID,
+		&i.Active,
+	)
+	return i, err
+}
+
+const insertAdjustment = `-- name: InsertAdjustment :one
+INSERT INTO adjustments (bodega_id, reason, created_by) VALUES ($1, $2, $3) RETURNING id
+`
+
+type InsertAdjustmentParams struct {
+	BodegaID  uuid.UUID
+	Reason    string
+	CreatedBy uuid.UUID
+}
+
+func (q *Queries) InsertAdjustment(ctx context.Context, arg InsertAdjustmentParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, insertAdjustment, arg.BodegaID, arg.Reason, arg.CreatedBy)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const insertAdjustmentLine = `-- name: InsertAdjustmentLine :exec
+INSERT INTO adjustment_lines (adjustment_id, line_no, variant_id, direction, qty, unit_cost)
+VALUES ($1, $2, $3, $4, $5, $6)
+`
+
+type InsertAdjustmentLineParams struct {
+	AdjustmentID uuid.UUID
+	LineNo       int32
+	VariantID    uuid.UUID
+	Direction    string
+	Qty          pgtype.Numeric
+	UnitCost     pgtype.Numeric
+}
+
+func (q *Queries) InsertAdjustmentLine(ctx context.Context, arg InsertAdjustmentLineParams) error {
+	_, err := q.db.Exec(ctx, insertAdjustmentLine,
+		arg.AdjustmentID,
+		arg.LineNo,
+		arg.VariantID,
+		arg.Direction,
+		arg.Qty,
+		arg.UnitCost,
+	)
 	return err
 }
 
@@ -101,6 +291,122 @@ func (q *Queries) InsertMovement(ctx context.Context, arg InsertMovementParams) 
 	var id int64
 	err := row.Scan(&id)
 	return id, err
+}
+
+const listAdjustments = `-- name: ListAdjustments :many
+SELECT a.id, a.number, a.bodega_id, b.code AS bodega_code, a.reason, a.status, a.created_by, a.created_at,
+       a.decided_by, a.decided_at,
+       (SELECT count(*) FROM adjustment_lines l WHERE l.adjustment_id = a.id)::integer AS line_count
+FROM adjustments a JOIN bodegas b ON b.id = a.bodega_id
+WHERE a.bodega_id = ANY($1::uuid[])
+  AND ($2::text IS NULL OR a.status = $2)
+ORDER BY a.number DESC
+LIMIT $4 OFFSET $3
+`
+
+type ListAdjustmentsParams struct {
+	BodegaIds []uuid.UUID
+	Status    pgtype.Text
+	Off       int32
+	Lim       int32
+}
+
+type ListAdjustmentsRow struct {
+	ID         uuid.UUID
+	Number     int64
+	BodegaID   uuid.UUID
+	BodegaCode string
+	Reason     string
+	Status     string
+	CreatedBy  uuid.UUID
+	CreatedAt  pgtype.Timestamptz
+	DecidedBy  *uuid.UUID
+	DecidedAt  pgtype.Timestamptz
+	LineCount  int32
+}
+
+func (q *Queries) ListAdjustments(ctx context.Context, arg ListAdjustmentsParams) ([]ListAdjustmentsRow, error) {
+	rows, err := q.db.Query(ctx, listAdjustments,
+		arg.BodegaIds,
+		arg.Status,
+		arg.Off,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAdjustmentsRow
+	for rows.Next() {
+		var i ListAdjustmentsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Number,
+			&i.BodegaID,
+			&i.BodegaCode,
+			&i.Reason,
+			&i.Status,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.DecidedBy,
+			&i.DecidedAt,
+			&i.LineCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listBodegaScopes = `-- name: ListBodegaScopes :many
+SELECT id, code, sede_id FROM bodegas ORDER BY code
+`
+
+type ListBodegaScopesRow struct {
+	ID     uuid.UUID
+	Code   string
+	SedeID uuid.UUID
+}
+
+func (q *Queries) ListBodegaScopes(ctx context.Context) ([]ListBodegaScopesRow, error) {
+	rows, err := q.db.Query(ctx, listBodegaScopes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListBodegaScopesRow
+	for rows.Next() {
+		var i ListBodegaScopesRow
+		if err := rows.Scan(&i.ID, &i.Code, &i.SedeID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockAdjustment = `-- name: LockAdjustment :one
+SELECT status, created_by, bodega_id FROM adjustments WHERE id = $1 FOR UPDATE
+`
+
+type LockAdjustmentRow struct {
+	Status    string
+	CreatedBy uuid.UUID
+	BodegaID  uuid.UUID
+}
+
+func (q *Queries) LockAdjustment(ctx context.Context, id uuid.UUID) (LockAdjustmentRow, error) {
+	row := q.db.QueryRow(ctx, lockAdjustment, id)
+	var i LockAdjustmentRow
+	err := row.Scan(&i.Status, &i.CreatedBy, &i.BodegaID)
+	return i, err
 }
 
 const lockBalance = `-- name: LockBalance :one

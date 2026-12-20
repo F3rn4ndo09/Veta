@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/f3rn4ndo09/veta/internal/inventory"
+	"github.com/f3rn4ndo09/veta/internal/platform/audit"
 	"github.com/f3rn4ndo09/veta/internal/platform/db/testdb"
 )
 
@@ -57,8 +58,24 @@ func newHTTP(t *testing.T) *httpEnv {
 	}
 	mux := http.NewServeMux()
 	inventory.NewHandler(inventory.HandlerDeps{Service: inventory.NewService(pool), Can: can}).Register(mux, guard)
-	e.h = mux
+	// Stand-in for the auth middleware: X-Test-User becomes the audit actor.
+	e.h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if id, err := uuid.Parse(r.Header.Get("X-Test-User")); err == nil {
+			r = r.WithContext(audit.WithActor(r.Context(), audit.Actor{UserID: &id}))
+		}
+		mux.ServeHTTP(w, r)
+	})
 	return e
+}
+
+func (e *httpEnv) jsonAs(user, method, path, body string, ps ...string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("X-Test-Perms", strings.Join(ps, ","))
+	r.Header.Set("X-Test-User", user)
+	rec := httptest.NewRecorder()
+	e.h.ServeHTTP(rec, r)
+	return rec
 }
 
 func (e *httpEnv) do(method, path string, body []byte, contentType string, ps ...string) *httptest.ResponseRecorder {

@@ -11,6 +11,28 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type Adjustment struct {
+	ID           uuid.UUID
+	Number       int64
+	BodegaID     uuid.UUID
+	Reason       string
+	Status       string
+	CreatedBy    uuid.UUID
+	CreatedAt    pgtype.Timestamptz
+	DecidedBy    *uuid.UUID
+	DecidedAt    pgtype.Timestamptz
+	DecisionNote string
+}
+
+type AdjustmentLine struct {
+	AdjustmentID uuid.UUID
+	LineNo       int32
+	VariantID    uuid.UUID
+	Direction    string
+	Qty          pgtype.Numeric
+	UnitCost     pgtype.Numeric
+}
+
 type AuditLog struct {
 	ID        int64
 	At        pgtype.Timestamptz

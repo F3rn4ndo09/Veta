@@ -51,7 +51,39 @@ CREATE TRIGGER stock_movements_append_only
     BEFORE UPDATE OR DELETE OR TRUNCATE ON stock_movements
     FOR EACH STATEMENT EXECUTE FUNCTION stock_movements_reject_change();
 
+-- Adjustments: created as borrador by someone with ajustar, applied when
+-- another person with aprobar approves them.
+CREATE TABLE adjustments (
+    id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    number        bigserial NOT NULL,
+    bodega_id     uuid NOT NULL REFERENCES bodegas (id),
+    reason        text NOT NULL,
+    status        text NOT NULL DEFAULT 'borrador',
+    created_by    uuid NOT NULL REFERENCES users (id),
+    created_at    timestamptz NOT NULL DEFAULT now(),
+    decided_by    uuid REFERENCES users (id),
+    decided_at    timestamptz,
+    decision_note text NOT NULL DEFAULT '',
+    CONSTRAINT adjustments_number_key UNIQUE (number),
+    CONSTRAINT adjustments_status CHECK (status IN ('borrador', 'aprobado', 'rechazado')),
+    CONSTRAINT adjustments_decision CHECK ((status = 'borrador') = (decided_by IS NULL))
+);
+CREATE INDEX adjustments_bodega_idx ON adjustments (bodega_id, created_at DESC);
+
+CREATE TABLE adjustment_lines (
+    adjustment_id uuid NOT NULL REFERENCES adjustments (id),
+    line_no       integer NOT NULL,
+    variant_id    uuid NOT NULL REFERENCES variants (id),
+    direction     text NOT NULL CHECK (direction IN ('entrada', 'salida')),
+    qty           numeric(14,3) NOT NULL CHECK (qty > 0),
+    unit_cost     numeric(18,4) CHECK (unit_cost >= 0),
+    PRIMARY KEY (adjustment_id, line_no),
+    CONSTRAINT adjustment_lines_entry_cost CHECK (direction = 'salida' OR unit_cost IS NOT NULL)
+);
+
 -- +goose Down
+DROP TABLE adjustment_lines;
+DROP TABLE adjustments;
 DROP TRIGGER stock_movements_append_only ON stock_movements;
 DROP FUNCTION stock_movements_reject_change();
 DROP TABLE stock_movements;
