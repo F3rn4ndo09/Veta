@@ -24,8 +24,8 @@ jobs:
     env:
       VETA_TEST_DATABASE_URL: postgres://veta:veta@127.0.0.1:5432/postgres?sslmode=disable
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - run: make lint test
@@ -36,8 +36,8 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -47,7 +47,7 @@ jobs:
       - run: npm run build
       # The binary embeds the build: compile it and test the handler against
       # the real dist (the go job runs against the committed placeholder).
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - run: go test ./internal/web/... && go build -o /dev/null ./cmd/veta
@@ -59,7 +59,7 @@ jobs:
   deploy-smoke:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: shellcheck
         run: shellcheck deploy/scripts/*.sh deploy/postgres/*.sh
       - name: make smoke
