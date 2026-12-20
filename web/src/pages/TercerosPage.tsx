@@ -210,7 +210,14 @@ export function TercerosPage() {
   const [notice, setNotice] = useState('')
   const [editing, setEditing] = useState<Tercero | 'new' | null>(null)
 
-  useEffect(() => setSearch(q), [q])
+  // A new q (e.g. from the header search) starts again at the first page.
+  // Adjusted during render, so no request is made with the old offset.
+  const [prevQ, setPrevQ] = useState(q)
+  if (q !== prevQ) {
+    setPrevQ(q)
+    setSearch(q)
+    setOffset(0)
+  }
 
   const filterQuery = query({
     q,

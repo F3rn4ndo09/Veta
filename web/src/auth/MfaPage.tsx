@@ -4,8 +4,33 @@ import { api, ApiError, errorMessage } from '../api'
 import { AuthLayout } from '../components/Brand'
 import { QrCode } from '../components/QrCode'
 import { Alert, Button, Checkbox, TextField } from '../components/ui'
+import { useSession } from './session'
 
 type Props = { onDone: () => Promise<unknown> | void }
+
+/**
+ * Lets someone stuck at a second-factor step (no phone at hand, a shared
+ * showroom PC) end the session instead of leaving it open.
+ */
+export function MfaLogout() {
+  const { logout } = useSession()
+  const navigate = useNavigate()
+  const [busy, setBusy] = useState(false)
+  async function out() {
+    setBusy(true)
+    try {
+      await logout()
+    } catch {
+      // The session is forgotten locally anyway; the server one expires.
+    }
+    navigate('/login', { replace: true })
+  }
+  return (
+    <div className="mt-6 border-t border-line pt-4">
+      <Button className="w-full" disabled={busy} onClick={out}>Cerrar sesión</Button>
+    </div>
+  )
+}
 
 /** Second step of login: TOTP code or a recovery code. */
 export function MfaVerifyPage({ onDone }: Props) {
@@ -42,6 +67,7 @@ export function MfaVerifyPage({ onDone }: Props) {
           {busy ? 'Verificando…' : 'Verificar'}
         </Button>
       </form>
+      <MfaLogout />
     </AuthLayout>
   )
 }
@@ -145,6 +171,7 @@ export function MfaEnrollPage({ onDone }: Props) {
           </form>
         </div>
       )}
+      <MfaLogout />
     </AuthLayout>
   )
 }

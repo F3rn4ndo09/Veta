@@ -6,6 +6,7 @@ import { MfaEnrollPage, MfaVerifyPage } from './auth/MfaPage'
 import { SessionProvider, useSession } from './auth/session'
 import { AppShell } from './layout/AppShell'
 import { AuditPage } from './pages/AuditPage'
+import { ChangePasswordPage } from './pages/ChangePasswordPage'
 import { Dashboard } from './pages/Dashboard'
 import { RolesPage } from './pages/RolesPage'
 import { SedesPage } from './pages/SedesPage'
@@ -74,6 +75,7 @@ function AppRoutes() {
         <Route path="/mfa/enroll" element={<RequireSession allowEnrollment><MfaEnrollPage onDone={refresh} /></RequireSession>} />
         <Route element={<RequireSession><AppShell /></RequireSession>}>
           <Route index element={<Dashboard />} />
+          <Route path="cuenta/contrasena" element={<ChangePasswordPage />} />
           <Route path="usuarios" element={<RequirePermission permission="sistema.usuarios.ver"><UsersPage /></RequirePermission>} />
           <Route path="roles" element={<RequirePermission permission="sistema.roles.ver"><RolesPage /></RequirePermission>} />
           <Route path="sedes" element={<RequirePermission permission="core.sedes.ver"><SedesPage /></RequirePermission>} />

@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useState, type FormEvent } from 'reac
 import { api, errorMessage, query, type ListResponse } from '../api'
 import { useSession } from '../auth/session'
 import { Alert, Button, Card, Empty, PageHeader, Pager, SelectField, TableWrap, TextField } from '../components/ui'
+import { actorLabel } from './auditActor'
 
 interface AuditEvent {
   id: number
@@ -31,6 +32,10 @@ const ACTIONS: Record<string, string> = {
   'auth.mfa_verify_failed': '2FA: código erróneo',
   'auth.mfa_recovery_used': '2FA: código de recuperación usado',
   'auth.mfa_disabled': '2FA restablecida',
+  'auth.password_changed': 'Contraseña cambiada',
+  'auth.password_change_failed': 'Cambio de contraseña fallido',
+  'auth.rate_limited': 'Demasiados intentos desde una IP',
+  'user.password_reset': 'Contraseña restablecida',
   'user.create': 'Usuario creado',
   'user.update': 'Usuario modificado',
   'user.set_active': 'Usuario activado/desactivado',
@@ -96,7 +101,6 @@ export function AuditPage() {
     setOffset(0)
     setApplied(filters)
   }
-  const who = (id: string | null) => (id ? names[id] ?? id.slice(0, 8) : 'Sistema / CLI')
 
   return (
     <>
@@ -131,7 +135,7 @@ export function AuditPage() {
                     <Fragment key={ev.id}>
                       <tr>
                         <td className="whitespace-nowrap">{fmt.format(new Date(ev.at))}</td>
-                        <td>{who(ev.user_id)}</td>
+                        <td>{actorLabel(ev, names)}</td>
                         <th scope="row" className="font-medium">
                           {ACTIONS[ev.action] ?? ev.action}
                           <span className="block text-xs font-normal text-sub">{ev.action}</span>

@@ -76,6 +76,7 @@ function ManageUser({ user, roles, sedes, onChanged, onClose }: {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
+  const [newPassword, setNewPassword] = useState('')
 
   async function run(action: () => Promise<UserView | null>, ok: string) {
     setError('')
@@ -184,6 +185,31 @@ function ManageUser({ user, roles, sedes, onChanged, onClose }: {
             </Button>
           )}
         </div>
+        {can('sistema.usuarios.editar') && !self && (
+          <form
+            className="flex flex-wrap items-end gap-3"
+            noValidate
+            onSubmit={(e) => {
+              e.preventDefault()
+              run(async () => {
+                await api.post(`/users/${user.id}/password`, { password: newPassword })
+                setNewPassword('')
+                return { ...user, locked_until: null }
+              }, 'Contraseña restablecida. Las sesiones abiertas del usuario se cerraron; entréguele la nueva contraseña por un canal seguro.')
+            }}
+          >
+            <TextField
+              label="Nueva contraseña"
+              type="password"
+              autoComplete="new-password"
+              hint="Mínimo 12 caracteres"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              className="min-w-64 flex-1"
+            />
+            <Button type="submit" disabled={busy || newPassword === ''}>Restablecer contraseña</Button>
+          </form>
+        )}
       </section>
     </Card>
   )

@@ -34,6 +34,14 @@ describe('visibleNav', () => {
     expect(contab?.enabled).toBe(false)
   })
 
+  it('shows "Usuarios y roles" to roles-only users, pointing at /roles', () => {
+    const item = visibleNav(NAV, ['sistema.roles.ver']).flatMap((g) => g.items).find((i) => i.label === 'Usuarios y roles')
+    expect(item?.path).toBe('/roles')
+    const full = visibleNav(NAV, ['sistema.usuarios.ver', 'sistema.roles.ver']).flatMap((g) => g.items).find((i) => i.label === 'Usuarios y roles')
+    expect(full?.path).toBe('/usuarios')
+    expect(labels(visibleNav(NAV, ['core.sedes.ver']))).not.toContain('Usuarios y roles')
+  })
+
   it('does not mutate the input', () => {
     const before = JSON.stringify(NAV)
     visibleNav(NAV, [])

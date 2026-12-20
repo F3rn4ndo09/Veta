@@ -129,6 +129,12 @@ export function AppShell() {
             >
               {initials(me.user.full_name)}
             </span>
+            <Link
+              to="/cuenta/contrasena"
+              className="inline-flex min-h-11 items-center rounded-md px-2 text-[13px] text-brand-700 underline-offset-4 hover:underline"
+            >
+              Cambiar contraseña
+            </Link>
             <Button
               onClick={async () => {
                 await logout()

@@ -11,6 +11,8 @@ export interface NavItem {
   also?: string[]
   /** Short description for the dashboard's quick access cards. */
   description?: string
+  /** Shown instead, at its own path, to users who lack permission but hold this one. */
+  fallback?: { permission: string; path: string }
 }
 
 export interface NavGroup {
@@ -64,6 +66,7 @@ export const NAV: NavGroup[] = [
     items: [
       {
         label: 'Usuarios y roles', path: '/usuarios', permission: 'sistema.usuarios.ver', enabled: true, also: ['/roles'],
+        fallback: { permission: 'sistema.roles.ver', path: '/roles' },
         description: 'Cuentas del equipo, roles por sede y permisos.',
       },
       {
@@ -84,11 +87,23 @@ export const NAV: NavGroup[] = [
   },
 ]
 
-/** Keeps the enabled items the user may see and drops groups left empty. */
+/**
+ * Keeps the enabled items the user may see and drops groups left empty. An
+ * item the user lacks permission for is still shown, pointing at its
+ * fallback path, when they hold the fallback's permission.
+ */
 export function visibleNav(nav: NavGroup[], permissions: string[]): NavGroup[] {
   const has = new Set(permissions)
+  const resolve = (i: NavItem): NavItem | null => {
+    if (!i.enabled) return null
+    if (i.permission === null || has.has(i.permission)) return i
+    if (i.fallback && has.has(i.fallback.permission)) {
+      return { ...i, path: i.fallback.path, permission: i.fallback.permission, also: [i.path, ...(i.also ?? [])] }
+    }
+    return null
+  }
   return nav
-    .map((g) => ({ ...g, items: g.items.filter((i) => i.enabled && (i.permission === null || has.has(i.permission))) }))
+    .map((g) => ({ ...g, items: g.items.map(resolve).filter((i): i is NavItem => i !== null) }))
     .filter((g) => g.items.length > 0)
 }
 
