@@ -60,7 +60,12 @@ export function ProductForm({ product, categories, onSaved }: Props) {
       setErr(new ApiError(422, 'category_id', 'Elija la categoría'))
       return
     }
-    const lead = leadTime.trim() === '' ? null : Number(leadTime)
+    const leadText = leadTime.trim()
+    if (leadText !== '' && !/^\d{1,4}$/.test(leadText)) {
+      setErr(new ApiError(422, 'lead_time_days', 'Escriba los días como número entero, o déjelo vacío'))
+      return
+    }
+    const lead = leadText === '' ? null : Number(leadText)
     const fields = {
       name, category_id: categoryId, item_type: itemType, unit, lead_time_days: lead, tax_rate: taxRate.trim(),
       description, materials, dimensions, spaces: tags(spaces), collections: tags(collections),
