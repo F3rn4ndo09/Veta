@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -31,11 +32,14 @@ const (
 const maxBody = 256 << 10
 
 // HandlerDeps wires the catalog handler. Can answers whether the user of
-// the request holds a permission (global scope), for the checks that depend
-// on the body: publishing needs PermPublicar.
+// the request holds a permission (any sede), for checks that depend on the
+// body or the response: publishing needs PermPublicar, costs PermCostos.
+// Costs returns the average cost of variants (the inventory package); nil
+// leaves costs out.
 type HandlerDeps struct {
 	Service *Service
 	Can     func(r *http.Request, perm string) (bool, error)
+	Costs   func(ctx context.Context, variantIDs []uuid.UUID) (map[uuid.UUID]decimal.Decimal, error)
 }
 
 // Handler serves the /api/v1/catalog routes.
@@ -160,11 +164,11 @@ func (h *Handler) getProduct(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	v, err := h.d.Service.GetProductView(r.Context(), id, time.Now())
+	p, err := h.d.Service.GetProduct(r.Context(), id)
 	if h.fail(w, r, err) {
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, v)
+	h.writeView(w, r, http.StatusOK, p)
 }
 
 type variantBody struct {
@@ -310,7 +314,34 @@ func (h *Handler) writeView(w http.ResponseWriter, r *http.Request, status int, 
 	if h.fail(w, r, err) {
 		return
 	}
+	if h.fail(w, r, h.addCosts(r, &v)) {
+		return
+	}
 	httpx.WriteJSON(w, status, v)
+}
+
+// addCosts fills avg_cost when the user may see costs.
+func (h *Handler) addCosts(r *http.Request, v *ProductView) error {
+	if h.d.Costs == nil || len(v.Variants) == 0 {
+		return nil
+	}
+	ok, err := h.d.Can(r, PermCostos)
+	if err != nil || !ok {
+		return err
+	}
+	ids := make([]uuid.UUID, len(v.Variants))
+	for i, vr := range v.Variants {
+		ids[i] = vr.ID
+	}
+	costs, err := h.d.Costs(r.Context(), ids)
+	if err != nil {
+		return err
+	}
+	for i := range v.Variants {
+		c := costs[v.Variants[i].ID].StringFixed(4)
+		v.Variants[i].AvgCost = &c
+	}
+	return nil
 }
 
 // lazyWriter sets the CSV headers right before the first byte, so an early

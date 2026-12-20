@@ -188,6 +188,9 @@ func (s *Service) DeleteImage(ctx context.Context, id uuid.UUID) error {
 type VariantView struct {
 	Variant
 	Prices map[string]string `json:"prices"`
+	// AvgCost is the global average cost; set only for users who may see
+	// costs (operacion.catalogo.costos).
+	AvgCost *string `json:"avg_cost,omitempty"`
 }
 
 // ProductView is a product with current prices and images.

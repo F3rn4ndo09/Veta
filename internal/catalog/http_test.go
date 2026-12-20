@@ -14,8 +14,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/shopspring/decimal"
 
 	"github.com/f3rn4ndo09/veta/internal/catalog"
 	"github.com/f3rn4ndo09/veta/internal/platform/db"
@@ -55,6 +57,13 @@ func newHTTP(t *testing.T) *httpEnv {
 	catalog.NewHandler(catalog.HandlerDeps{
 		Service: svc,
 		Can:     func(r *http.Request, perm string) (bool, error) { return slices.Contains(perms(r), perm), nil },
+		Costs: func(_ context.Context, ids []uuid.UUID) (map[uuid.UUID]decimal.Decimal, error) {
+			out := map[uuid.UUID]decimal.Decimal{}
+			for _, id := range ids[:1] {
+				out[id] = decimal.RequireFromString("1234.5")
+			}
+			return out, nil
+		},
 	}).Register(mux, guard)
 	return &httpEnv{t: t, pool: pool, svc: svc, store: store, h: mux}
 }
@@ -276,5 +285,24 @@ func TestListAndCategories_HTTP(t *testing.T) {
 	}
 	if rec := e.do("GET", "/api/v1/catalog/categories", "", pVer); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"LAM"`) {
 		t.Fatalf("categories: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestProduct_HidesCostWithoutPermission(t *testing.T) {
+	e := newHTTP(t)
+	p, err := e.svc.CreateProduct(context.Background(), sofa(t, e.pool, "Sofá Milano", catalog.VariantInput{}, catalog.VariantInput{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/v1/catalog/products/" + p.ID.String()
+	if rec := e.do("GET", path, "", pVer); rec.Code != 200 || strings.Contains(rec.Body.String(), "avg_cost") {
+		t.Fatalf("without costos: %d %s", rec.Code, rec.Body)
+	}
+	rec := e.do("GET", path, "", pVer, "operacion.catalogo.costos")
+	if rec.Code != 200 || strings.Count(rec.Body.String(), `"avg_cost"`) != 2 || !strings.Contains(rec.Body.String(), `"avg_cost":"1234.5000"`) || !strings.Contains(rec.Body.String(), `"avg_cost":"0.0000"`) {
+		t.Fatalf("with costos: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.do("PATCH", path, `{"name":"Sofá Milano II"}`, pVer, pEditar); strings.Contains(rec.Body.String(), "avg_cost") {
+		t.Fatalf("patch without costos: %s", rec.Body)
 	}
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/f3rn4ndo09/veta/internal/core/bodegas"
 	"github.com/f3rn4ndo09/veta/internal/core/sedes"
 	"github.com/f3rn4ndo09/veta/internal/core/terceros"
+	"github.com/f3rn4ndo09/veta/internal/inventory"
 	"github.com/f3rn4ndo09/veta/internal/platform/audit"
 	"github.com/f3rn4ndo09/veta/internal/platform/auth"
 	"github.com/f3rn4ndo09/veta/internal/platform/config"
@@ -75,21 +76,26 @@ func buildMux(cfg config.Config, pool *pgxpool.Pool) http.Handler {
 	rbac.NewHandler(rbac.NewService(pool)).Register(mux, guard)
 	sedes.NewHandler(sedes.NewService(pool)).Register(mux, guard)
 	terceros.NewHandler(terceros.NewService(pool)).Register(mux, guard)
-	bodegaSvc := bodegas.NewService(pool)
+	// inventory.Checker blocks deactivating a bodega with stock and changing
+	// the item type of a product with movements.
+	bodegaSvc := bodegas.NewService(pool).WithStockChecker(inventory.Checker{})
 	bodegas.NewHandler(bodegaSvc).Register(mux, guard)
 	fileStore := files.NewStore(pool, cfg.FilesDir)
 	files.NewHandler(fileStore).Register(mux, guard)
-	// can answers permission checks that depend on the request body (global
-	// scope), e.g. publishing a product.
-	can := func(r *http.Request, perm string) (bool, error) {
+	// canIn answers permission checks made inside handlers: in one sede, or
+	// in any sede when sede is nil (e.g. publishing a product).
+	canIn := func(r *http.Request, perm string, sede *uuid.UUID) (bool, error) {
 		u, ok := auth.CurrentUser(r.Context())
 		if !ok {
 			return false, nil
 		}
-		return authz.Can(r.Context(), u.ID, rbac.Permission(perm), nil)
+		return authz.Can(r.Context(), u.ID, rbac.Permission(perm), sede)
 	}
-	catalogSvc := catalog.NewService(pool)
-	catalog.NewHandler(catalog.HandlerDeps{Service: catalogSvc, Can: can}).Register(mux, guard)
+	can := func(r *http.Request, perm string) (bool, error) { return canIn(r, perm, nil) }
+	inventorySvc := inventory.NewService(pool)
+	catalogSvc := catalog.NewService(pool).WithMovementChecker(inventory.Checker{})
+	catalog.NewHandler(catalog.HandlerDeps{Service: catalogSvc, Can: can, Costs: inventorySvc.AvgCosts}).Register(mux, guard)
+	inventory.NewHandler(inventory.HandlerDeps{Service: inventorySvc, Can: canIn}).Register(mux, guard)
 	mux.Handle("GET /api/v1/audit", guard(string(rbac.AuditoriaVer))(audit.Handler(pool)))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

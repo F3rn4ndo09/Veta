@@ -66,9 +66,6 @@ type StockChecker interface {
 	HasStock(ctx context.Context, tx pgx.Tx, bodegaID uuid.UUID) (bool, error)
 }
 
-// ErrHasStock is returned when deactivating a bodega that holds stock.
-var ErrHasStock = errors.New("bodegas: bodega holds stock")
-
 // Service reads and writes bodegas.
 type Service struct {
 	pool  *pgxpool.Pool
@@ -194,7 +191,7 @@ func (s *Service) Update(ctx context.Context, id uuid.UUID, in UpdateInput) (Bod
 				return fmt.Errorf("bodegas: stock check: %w", err)
 			}
 			if has {
-				return ErrHasStock
+				return bad("active", "La bodega tiene existencias o traslados en camino: trasládelas o ajústelas antes de desactivarla")
 			}
 		}
 		if err := q.UpdateBodega(ctx, dbq.UpdateBodegaParams{ID: id, Name: next.Name, Active: next.Active}); err != nil {

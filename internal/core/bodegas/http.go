@@ -115,8 +115,6 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) bool {
 		httpx.WriteError(w, http.StatusNotFound, "not_found", "Bodega no encontrada")
 	case errors.Is(err, ErrCodeTaken):
 		httpx.WriteError(w, http.StatusConflict, "conflict", "Ya existe una bodega con ese código")
-	case errors.Is(err, ErrHasStock):
-		httpx.WriteError(w, http.StatusConflict, "has_stock", "La bodega tiene existencias: trasládelas o ajústelas antes de desactivarla")
 	default:
 		slog.ErrorContext(r.Context(), "bodegas request failed", "err", err, "request_id", httpx.RequestIDFrom(r.Context()))
 		httpx.WriteError(w, http.StatusInternalServerError, "internal", "Error interno. Intente de nuevo.")

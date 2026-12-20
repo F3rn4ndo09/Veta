@@ -135,6 +135,28 @@ type Session struct {
 	UserAgent  string
 }
 
+type StockBalance struct {
+	BodegaID  uuid.UUID
+	VariantID uuid.UUID
+	OnHand    pgtype.Numeric
+	InTransit pgtype.Numeric
+}
+
+type StockMovement struct {
+	ID           int64
+	At           pgtype.Timestamptz
+	BodegaID     uuid.UUID
+	VariantID    uuid.UUID
+	Kind         string
+	Qty          pgtype.Numeric
+	UnitCost     pgtype.Numeric
+	BalanceAfter pgtype.Numeric
+	AvgCostAfter pgtype.Numeric
+	RefType      string
+	RefID        *uuid.UUID
+	UserID       *uuid.UUID
+}
+
 type Tercero struct {
 	ID                  uuid.UUID
 	DocType             string
@@ -194,6 +216,12 @@ type Variant struct {
 	Position   int32
 	Active     bool
 	ShopifyID  pgtype.Int8
+}
+
+type VariantCost struct {
+	VariantID uuid.UUID
+	AvgCost   pgtype.Numeric
+	QtyTotal  pgtype.Numeric
 }
 
 type VariantPrice struct {
