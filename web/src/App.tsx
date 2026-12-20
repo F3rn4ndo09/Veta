@@ -6,6 +6,9 @@ import { MfaEnrollPage, MfaVerifyPage } from './auth/MfaPage'
 import { SessionProvider, useSession } from './auth/session'
 import { AppShell } from './layout/AppShell'
 import { AuditPage } from './pages/AuditPage'
+import { CatalogPage } from './pages/catalog/CatalogPage'
+import { CategoriesPage } from './pages/catalog/CategoriesPage'
+import { ProductPage } from './pages/catalog/ProductPage'
 import { ChangePasswordPage } from './pages/ChangePasswordPage'
 import { Dashboard } from './pages/Dashboard'
 import { RolesPage } from './pages/RolesPage'
@@ -80,6 +83,10 @@ function AppRoutes() {
           <Route path="roles" element={<RequirePermission permission="sistema.roles.ver"><RolesPage /></RequirePermission>} />
           <Route path="sedes" element={<RequirePermission permission="core.sedes.ver"><SedesPage /></RequirePermission>} />
           <Route path="terceros" element={<RequirePermission permission="core.terceros.ver"><TercerosPage /></RequirePermission>} />
+          <Route path="catalogo" element={<RequirePermission permission="operacion.catalogo.ver"><CatalogPage /></RequirePermission>} />
+          <Route path="catalogo/nuevo" element={<RequirePermission permission="operacion.catalogo.ver"><ProductPage /></RequirePermission>} />
+          <Route path="catalogo/categorias" element={<RequirePermission permission="operacion.catalogo.ver"><CategoriesPage /></RequirePermission>} />
+          <Route path="catalogo/:id" element={<RequirePermission permission="operacion.catalogo.ver"><ProductPage /></RequirePermission>} />
           <Route path="bitacora" element={<RequirePermission permission="sistema.auditoria.ver"><AuditPage /></RequirePermission>} />
           <Route path="*" element={<section className="rounded-lg bg-white p-6"><h1 className="m-0 font-serif text-2xl font-medium">Página no encontrada</h1></section>} />
         </Route>

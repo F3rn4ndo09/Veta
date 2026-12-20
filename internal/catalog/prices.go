@@ -107,6 +107,37 @@ func (s *Service) SetPrice(ctx context.Context, variantID uuid.UUID, listCode st
 	})
 }
 
+// PriceEntry is one row of a variant's price history.
+type PriceEntry struct {
+	List      string    `json:"list"`
+	Price     string    `json:"price"`
+	ValidFrom string    `json:"valid_from"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// PriceHistory returns every price of a variant, newest first (at most 500).
+func (s *Service) PriceHistory(ctx context.Context, variantID uuid.UUID) ([]PriceEntry, error) {
+	q := dbq.New(db.ConnFrom(ctx, s.pool))
+	if _, err := q.GetVariant(ctx, variantID); errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	} else if err != nil {
+		return nil, fmt.Errorf("catalog: variant: %w", err)
+	}
+	rows, err := q.PriceHistory(ctx, variantID)
+	if err != nil {
+		return nil, fmt.Errorf("catalog: price history: %w", err)
+	}
+	out := make([]PriceEntry, len(rows))
+	for i, r := range rows {
+		d, err := decimalx.FromNumeric(r.Price)
+		if err != nil {
+			return nil, fmt.Errorf("catalog: price: %w", err)
+		}
+		out[i] = PriceEntry{List: r.ListCode, Price: d.StringFixed(2), ValidFrom: r.ValidFrom.Time.Format(time.DateOnly), CreatedAt: r.CreatedAt.Time}
+	}
+	return out, nil
+}
+
 // CurrentPrice returns the price of a variant in a list on the Bogotá civil
 // date of instant on; ok is false when no price was in force yet.
 func (s *Service) CurrentPrice(ctx context.Context, variantID uuid.UUID, listCode string, on time.Time) (decimal.Decimal, bool, error) {

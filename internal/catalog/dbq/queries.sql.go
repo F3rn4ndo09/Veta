@@ -621,6 +621,47 @@ func (q *Queries) NextSkuSeq(ctx context.Context, id uuid.UUID) (int32, error) {
 	return last_sku_seq, err
 }
 
+const priceHistory = `-- name: PriceHistory :many
+SELECT pl.code AS list_code, vp.price, vp.valid_from, vp.created_at
+FROM variant_prices vp
+JOIN price_lists pl ON pl.id = vp.price_list_id
+WHERE vp.variant_id = $1
+ORDER BY vp.valid_from DESC, pl.code
+LIMIT 500
+`
+
+type PriceHistoryRow struct {
+	ListCode  string
+	Price     pgtype.Numeric
+	ValidFrom pgtype.Date
+	CreatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) PriceHistory(ctx context.Context, variantID uuid.UUID) ([]PriceHistoryRow, error) {
+	rows, err := q.db.Query(ctx, priceHistory, variantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PriceHistoryRow
+	for rows.Next() {
+		var i PriceHistoryRow
+		if err := rows.Scan(
+			&i.ListCode,
+			&i.Price,
+			&i.ValidFrom,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const priceOn = `-- name: PriceOn :one
 SELECT price, valid_from FROM variant_prices
 WHERE variant_id = $1 AND price_list_id = $2 AND valid_from <= $3::date

@@ -42,6 +42,12 @@ describe('visibleNav', () => {
     expect(labels(visibleNav(NAV, ['core.sedes.ver']))).not.toContain('Usuarios y roles')
   })
 
+  it('shows "Catálogo e inventario" with operacion.catalogo.ver', () => {
+    const item = visibleNav(NAV, ['operacion.catalogo.ver']).flatMap((g) => g.items).find((i) => i.label === 'Catálogo e inventario')
+    expect(item?.path).toBe('/catalogo')
+    expect(labels(visibleNav(NAV, ['core.sedes.ver']))).not.toContain('Catálogo e inventario')
+  })
+
   it('does not mutate the input', () => {
     const before = JSON.stringify(NAV)
     visibleNav(NAV, [])

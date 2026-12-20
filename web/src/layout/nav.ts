@@ -47,7 +47,10 @@ export const NAV: NavGroup[] = [
   {
     label: 'Operación',
     items: [
-      future('Catálogo e inventario', '/catalogo', 'operacion.catalogo.ver'),
+      {
+        label: 'Catálogo e inventario', path: '/catalogo', permission: 'operacion.catalogo.ver', enabled: true,
+        description: 'Productos, variantes con SKU, precios e imágenes.',
+      },
       future('Fabricación', '/fabricacion', 'operacion.fabricacion.ver'),
       future('Compras', '/compras', 'operacion.compras.ver'),
     ],

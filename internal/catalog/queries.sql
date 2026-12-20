@@ -160,3 +160,11 @@ ORDER BY p.name, p.id, v.position, v.id;
 
 -- name: ProductIDByShopifyID :one
 SELECT id FROM products WHERE shopify_id = $1;
+
+-- name: PriceHistory :many
+SELECT pl.code AS list_code, vp.price, vp.valid_from, vp.created_at
+FROM variant_prices vp
+JOIN price_lists pl ON pl.id = vp.price_list_id
+WHERE vp.variant_id = $1
+ORDER BY vp.valid_from DESC, pl.code
+LIMIT 500;

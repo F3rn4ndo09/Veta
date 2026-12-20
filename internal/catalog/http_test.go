@@ -306,3 +306,34 @@ func TestProduct_HidesCostWithoutPermission(t *testing.T) {
 		t.Fatalf("patch without costos: %s", rec.Body)
 	}
 }
+
+func TestPrices_History(t *testing.T) {
+	e := newHTTP(t)
+	p := e.product("Sofá Historia")
+	base := "/api/v1/catalog/variants/" + p.Variants[0].ID.String() + "/prices"
+	for _, b := range []string{`{"price":"100.00","valid_from":"2026-11-01"}`, `{"price":"120.00","valid_from":"2026-12-01"}`} {
+		if rec := e.do("PUT", base+"/PUBLICO", b, pVer, pPrecios); rec.Code != http.StatusNoContent {
+			t.Fatalf("set: %d %s", rec.Code, rec.Body)
+		}
+	}
+	rec := e.do("GET", base, "", pVer)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("history: %d %s", rec.Code, rec.Body)
+	}
+	var out struct {
+		Items []struct {
+			List      string `json:"list"`
+			Price     string `json:"price"`
+			ValidFrom string `json:"valid_from"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Items) != 2 || out.Items[0].Price != "120.00" || out.Items[0].ValidFrom != "2026-12-01" || out.Items[1].List != "PUBLICO" {
+		t.Fatalf("history = %+v", out.Items)
+	}
+	if rec := e.do("GET", "/api/v1/catalog/variants/"+uuid.NewString()+"/prices", "", pVer); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown variant: %d", rec.Code)
+	}
+}
