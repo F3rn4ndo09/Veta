@@ -90,3 +90,54 @@ LIMIT sqlc.arg('lim') OFFSET sqlc.arg('off');
 SELECT count(*) FROM adjustments a
 WHERE a.bodega_id = ANY(sqlc.arg('bodega_ids')::uuid[])
   AND (sqlc.narg('status')::text IS NULL OR a.status = sqlc.narg('status'));
+
+-- name: AddInTransit :exec
+UPDATE stock_balances SET in_transit = in_transit + sqlc.arg('delta')::numeric
+WHERE bodega_id = $1 AND variant_id = $2;
+
+-- name: InsertTransfer :one
+INSERT INTO transfers (from_bodega_id, to_bodega_id, note, dispatched_by) VALUES ($1, $2, $3, $4) RETURNING id;
+
+-- name: InsertTransferLine :exec
+INSERT INTO transfer_lines (transfer_id, line_no, variant_id, qty, unit_cost) VALUES ($1, $2, $3, $4, $5);
+
+-- name: GetTransfer :one
+SELECT t.*, bf.code AS from_code, bf.sede_id AS from_sede_id, bt.code AS to_code, bt.sede_id AS to_sede_id
+FROM transfers t
+JOIN bodegas bf ON bf.id = t.from_bodega_id
+JOIN bodegas bt ON bt.id = t.to_bodega_id
+WHERE t.id = $1;
+
+-- name: LockTransfer :one
+SELECT status, from_bodega_id, to_bodega_id FROM transfers WHERE id = $1 FOR UPDATE;
+
+-- name: TransferLines :many
+SELECT l.*, v.sku, p.name AS product_name
+FROM transfer_lines l
+JOIN variants v ON v.id = l.variant_id
+JOIN products p ON p.id = v.product_id
+WHERE l.transfer_id = $1
+ORDER BY l.line_no;
+
+-- name: ReceiveTransfer :exec
+UPDATE transfers SET status = 'recibido', received_by = $2, received_at = now() WHERE id = $1;
+
+-- name: CancelTransfer :exec
+UPDATE transfers SET status = 'anulado', cancelled_by = $2, cancelled_at = now() WHERE id = $1;
+
+-- name: ListTransfers :many
+SELECT t.id, t.number, t.from_bodega_id, bf.code AS from_code, t.to_bodega_id, bt.code AS to_code,
+       t.status, t.note, t.dispatched_by, t.dispatched_at, t.received_at,
+       (SELECT count(*) FROM transfer_lines l WHERE l.transfer_id = t.id)::integer AS line_count
+FROM transfers t
+JOIN bodegas bf ON bf.id = t.from_bodega_id
+JOIN bodegas bt ON bt.id = t.to_bodega_id
+WHERE (t.from_bodega_id = ANY(sqlc.arg('bodega_ids')::uuid[]) OR t.to_bodega_id = ANY(sqlc.arg('bodega_ids')::uuid[]))
+  AND (sqlc.narg('status')::text IS NULL OR t.status = sqlc.narg('status'))
+ORDER BY t.number DESC
+LIMIT sqlc.arg('lim') OFFSET sqlc.arg('off');
+
+-- name: CountTransfers :one
+SELECT count(*) FROM transfers t
+WHERE (t.from_bodega_id = ANY(sqlc.arg('bodega_ids')::uuid[]) OR t.to_bodega_id = ANY(sqlc.arg('bodega_ids')::uuid[]))
+  AND (sqlc.narg('status')::text IS NULL OR t.status = sqlc.narg('status'));

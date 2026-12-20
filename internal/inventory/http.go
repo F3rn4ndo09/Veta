@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -51,6 +52,11 @@ func (h *Handler) Register(mux *http.ServeMux, guard func(perm string) func(http
 	route("GET /api/v1/inventory/adjustments/{id}", PermVer, h.getAdjustment)
 	route("POST /api/v1/inventory/adjustments/{id}/approve", PermAprobar, h.decideAdjustment(true))
 	route("POST /api/v1/inventory/adjustments/{id}/reject", PermAprobar, h.decideAdjustment(false))
+	route("GET /api/v1/inventory/transfers", PermVer, h.listTransfers)
+	route("POST /api/v1/inventory/transfers", PermTrasladar, h.dispatch)
+	route("GET /api/v1/inventory/transfers/{id}", PermVer, h.getTransfer)
+	route("POST /api/v1/inventory/transfers/{id}/receive", PermTrasladar, h.closeTransfer(true))
+	route("POST /api/v1/inventory/transfers/{id}/cancel", PermTrasladar, h.closeTransfer(false))
 }
 
 // allow answers 403 unless the user holds perm in sede.
@@ -171,6 +177,101 @@ func (h *Handler) getAdjustment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, a)
+}
+
+func (h *Handler) listTransfers(w http.ResponseWriter, r *http.Request) {
+	scopes, ok := h.visibleBodegas(w, r, PermVer)
+	if !ok {
+		return
+	}
+	f := ListFilter{BodegaIDs: ids(scopes), Status: r.URL.Query().Get("status")}
+	if !pageParams(w, r, &f) {
+		return
+	}
+	items, total, err := h.d.Service.ListTransfers(r.Context(), f)
+	if h.fail(w, r, err) {
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
+}
+
+// getTransfer is visible to users of either sede involved.
+func (h *Handler) getTransfer(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	t, err := h.d.Service.GetTransfer(r.Context(), id)
+	if h.fail(w, r, err) {
+		return
+	}
+	from, err := h.d.Can(r, PermVer, &t.FromSedeID)
+	if h.fail(w, r, err) {
+		return
+	}
+	if !from && !h.allow(w, r, PermVer, t.ToSedeID) {
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, t)
+}
+
+func (h *Handler) dispatch(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		FromBodegaID uuid.UUID `json:"from_bodega_id"`
+		ToBodegaID   uuid.UUID `json:"to_bodega_id"`
+		Note         string    `json:"note"`
+		Lines        []struct {
+			VariantID uuid.UUID       `json:"variant_id"`
+			Qty       json.RawMessage `json:"qty"`
+		} `json:"lines"`
+	}
+	if !decode(w, r, &in) || !h.allowBodega(w, r, PermTrasladar, in.FromBodegaID) {
+		return
+	}
+	ti := TransferInput{FromBodegaID: in.FromBodegaID, ToBodegaID: in.ToBodegaID, Note: in.Note}
+	for i, l := range in.Lines {
+		qty, ok := decimalField(w, fmt.Sprintf("lines[%d].qty", i), l.Qty, decimalx.ParseQuantity, qtyMsg)
+		if !ok {
+			return
+		}
+		ti.Lines = append(ti.Lines, TransferLineInput{VariantID: l.VariantID, Qty: qty})
+	}
+	t, err := h.d.Service.Dispatch(r.Context(), ti)
+	if h.fail(w, r, err) {
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, t)
+}
+
+// closeTransfer receives (permission in the destination sede) or cancels
+// (permission in the origin sede) a dispatched transfer.
+func (h *Handler) closeTransfer(receive bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, ok := pathID(w, r)
+		if !ok {
+			return
+		}
+		t, err := h.d.Service.GetTransfer(r.Context(), id)
+		if h.fail(w, r, err) {
+			return
+		}
+		sede := t.FromSedeID
+		if receive {
+			sede = t.ToSedeID
+		}
+		if !h.allow(w, r, PermTrasladar, sede) {
+			return
+		}
+		if receive {
+			t, err = h.d.Service.Receive(r.Context(), id)
+		} else {
+			t, err = h.d.Service.Cancel(r.Context(), id)
+		}
+		if h.fail(w, r, err) {
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, t)
+	}
 }
 
 // decimalField parses a JSON string holding a decimal with parse.
@@ -320,11 +421,16 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) bool {
 	return true
 }
 
+// decode reads a JSON body into dst; an empty body leaves dst as is.
 func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil || dec.More() {
+	err := dec.Decode(dst)
+	if errors.Is(err, io.EOF) {
+		return true
+	}
+	if err != nil || dec.More() {
 		httpx.WriteError(w, http.StatusBadRequest, "bad_request", "Solicitud inválida")
 		return false
 	}

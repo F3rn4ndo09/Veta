@@ -81,7 +81,42 @@ CREATE TABLE adjustment_lines (
     CONSTRAINT adjustment_lines_entry_cost CHECK (direction = 'salida' OR unit_cost IS NOT NULL)
 );
 
+-- Transfers in two steps: dispatch (leaves the origin, in transit at the
+-- destination) and receive (enters the destination). unit_cost is the cost
+-- each line left with; it enters the destination at the same cost.
+CREATE TABLE transfers (
+    id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    number         bigserial NOT NULL,
+    from_bodega_id uuid NOT NULL REFERENCES bodegas (id),
+    to_bodega_id   uuid NOT NULL REFERENCES bodegas (id),
+    status         text NOT NULL DEFAULT 'despachado',
+    note           text NOT NULL DEFAULT '',
+    dispatched_by  uuid NOT NULL REFERENCES users (id),
+    dispatched_at  timestamptz NOT NULL DEFAULT now(),
+    received_by    uuid REFERENCES users (id),
+    received_at    timestamptz,
+    cancelled_by   uuid REFERENCES users (id),
+    cancelled_at   timestamptz,
+    CONSTRAINT transfers_number_key UNIQUE (number),
+    CONSTRAINT transfers_distinct_bodegas CHECK (from_bodega_id <> to_bodega_id),
+    CONSTRAINT transfers_status CHECK (status IN ('despachado', 'recibido', 'anulado'))
+);
+CREATE INDEX transfers_from_idx ON transfers (from_bodega_id, dispatched_at DESC);
+CREATE INDEX transfers_to_idx ON transfers (to_bodega_id, dispatched_at DESC);
+
+CREATE TABLE transfer_lines (
+    transfer_id uuid NOT NULL REFERENCES transfers (id),
+    line_no     integer NOT NULL,
+    variant_id  uuid NOT NULL REFERENCES variants (id),
+    qty         numeric(14,3) NOT NULL CHECK (qty > 0),
+    unit_cost   numeric(18,4) NOT NULL CHECK (unit_cost >= 0),
+    PRIMARY KEY (transfer_id, line_no),
+    CONSTRAINT transfer_lines_variant_key UNIQUE (transfer_id, variant_id)
+);
+
 -- +goose Down
+DROP TABLE transfer_lines;
+DROP TABLE transfers;
 DROP TABLE adjustment_lines;
 DROP TABLE adjustments;
 DROP TRIGGER stock_movements_append_only ON stock_movements;

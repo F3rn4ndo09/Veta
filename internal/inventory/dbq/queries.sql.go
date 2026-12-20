@@ -12,6 +12,22 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addInTransit = `-- name: AddInTransit :exec
+UPDATE stock_balances SET in_transit = in_transit + $3::numeric
+WHERE bodega_id = $1 AND variant_id = $2
+`
+
+type AddInTransitParams struct {
+	BodegaID  uuid.UUID
+	VariantID uuid.UUID
+	Delta     pgtype.Numeric
+}
+
+func (q *Queries) AddInTransit(ctx context.Context, arg AddInTransitParams) error {
+	_, err := q.db.Exec(ctx, addInTransit, arg.BodegaID, arg.VariantID, arg.Delta)
+	return err
+}
+
 const adjustmentLines = `-- name: AdjustmentLines :many
 SELECT l.adjustment_id, l.line_no, l.variant_id, l.direction, l.qty, l.unit_cost, v.sku, p.name AS product_name
 FROM adjustment_lines l
@@ -89,6 +105,20 @@ func (q *Queries) BodegaHasStock(ctx context.Context, bodegaID uuid.UUID) (bool,
 	return exists, err
 }
 
+const cancelTransfer = `-- name: CancelTransfer :exec
+UPDATE transfers SET status = 'anulado', cancelled_by = $2, cancelled_at = now() WHERE id = $1
+`
+
+type CancelTransferParams struct {
+	ID          uuid.UUID
+	CancelledBy *uuid.UUID
+}
+
+func (q *Queries) CancelTransfer(ctx context.Context, arg CancelTransferParams) error {
+	_, err := q.db.Exec(ctx, cancelTransfer, arg.ID, arg.CancelledBy)
+	return err
+}
+
 const countAdjustments = `-- name: CountAdjustments :one
 SELECT count(*) FROM adjustments a
 WHERE a.bodega_id = ANY($1::uuid[])
@@ -102,6 +132,24 @@ type CountAdjustmentsParams struct {
 
 func (q *Queries) CountAdjustments(ctx context.Context, arg CountAdjustmentsParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countAdjustments, arg.BodegaIds, arg.Status)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countTransfers = `-- name: CountTransfers :one
+SELECT count(*) FROM transfers t
+WHERE (t.from_bodega_id = ANY($1::uuid[]) OR t.to_bodega_id = ANY($1::uuid[]))
+  AND ($2::text IS NULL OR t.status = $2)
+`
+
+type CountTransfersParams struct {
+	BodegaIds []uuid.UUID
+	Status    pgtype.Text
+}
+
+func (q *Queries) CountTransfers(ctx context.Context, arg CountTransfersParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countTransfers, arg.BodegaIds, arg.Status)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -211,6 +259,57 @@ func (q *Queries) GetBodega(ctx context.Context, id uuid.UUID) (Bodega, error) {
 	return i, err
 }
 
+const getTransfer = `-- name: GetTransfer :one
+SELECT t.id, t.number, t.from_bodega_id, t.to_bodega_id, t.status, t.note, t.dispatched_by, t.dispatched_at, t.received_by, t.received_at, t.cancelled_by, t.cancelled_at, bf.code AS from_code, bf.sede_id AS from_sede_id, bt.code AS to_code, bt.sede_id AS to_sede_id
+FROM transfers t
+JOIN bodegas bf ON bf.id = t.from_bodega_id
+JOIN bodegas bt ON bt.id = t.to_bodega_id
+WHERE t.id = $1
+`
+
+type GetTransferRow struct {
+	ID           uuid.UUID
+	Number       int64
+	FromBodegaID uuid.UUID
+	ToBodegaID   uuid.UUID
+	Status       string
+	Note         string
+	DispatchedBy uuid.UUID
+	DispatchedAt pgtype.Timestamptz
+	ReceivedBy   *uuid.UUID
+	ReceivedAt   pgtype.Timestamptz
+	CancelledBy  *uuid.UUID
+	CancelledAt  pgtype.Timestamptz
+	FromCode     string
+	FromSedeID   uuid.UUID
+	ToCode       string
+	ToSedeID     uuid.UUID
+}
+
+func (q *Queries) GetTransfer(ctx context.Context, id uuid.UUID) (GetTransferRow, error) {
+	row := q.db.QueryRow(ctx, getTransfer, id)
+	var i GetTransferRow
+	err := row.Scan(
+		&i.ID,
+		&i.Number,
+		&i.FromBodegaID,
+		&i.ToBodegaID,
+		&i.Status,
+		&i.Note,
+		&i.DispatchedBy,
+		&i.DispatchedAt,
+		&i.ReceivedBy,
+		&i.ReceivedAt,
+		&i.CancelledBy,
+		&i.CancelledAt,
+		&i.FromCode,
+		&i.FromSedeID,
+		&i.ToCode,
+		&i.ToSedeID,
+	)
+	return i, err
+}
+
 const insertAdjustment = `-- name: InsertAdjustment :one
 INSERT INTO adjustments (bodega_id, reason, created_by) VALUES ($1, $2, $3) RETURNING id
 `
@@ -291,6 +390,52 @@ func (q *Queries) InsertMovement(ctx context.Context, arg InsertMovementParams) 
 	var id int64
 	err := row.Scan(&id)
 	return id, err
+}
+
+const insertTransfer = `-- name: InsertTransfer :one
+INSERT INTO transfers (from_bodega_id, to_bodega_id, note, dispatched_by) VALUES ($1, $2, $3, $4) RETURNING id
+`
+
+type InsertTransferParams struct {
+	FromBodegaID uuid.UUID
+	ToBodegaID   uuid.UUID
+	Note         string
+	DispatchedBy uuid.UUID
+}
+
+func (q *Queries) InsertTransfer(ctx context.Context, arg InsertTransferParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, insertTransfer,
+		arg.FromBodegaID,
+		arg.ToBodegaID,
+		arg.Note,
+		arg.DispatchedBy,
+	)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const insertTransferLine = `-- name: InsertTransferLine :exec
+INSERT INTO transfer_lines (transfer_id, line_no, variant_id, qty, unit_cost) VALUES ($1, $2, $3, $4, $5)
+`
+
+type InsertTransferLineParams struct {
+	TransferID uuid.UUID
+	LineNo     int32
+	VariantID  uuid.UUID
+	Qty        pgtype.Numeric
+	UnitCost   pgtype.Numeric
+}
+
+func (q *Queries) InsertTransferLine(ctx context.Context, arg InsertTransferLineParams) error {
+	_, err := q.db.Exec(ctx, insertTransferLine,
+		arg.TransferID,
+		arg.LineNo,
+		arg.VariantID,
+		arg.Qty,
+		arg.UnitCost,
+	)
+	return err
 }
 
 const listAdjustments = `-- name: ListAdjustments :many
@@ -392,6 +537,79 @@ func (q *Queries) ListBodegaScopes(ctx context.Context) ([]ListBodegaScopesRow, 
 	return items, nil
 }
 
+const listTransfers = `-- name: ListTransfers :many
+SELECT t.id, t.number, t.from_bodega_id, bf.code AS from_code, t.to_bodega_id, bt.code AS to_code,
+       t.status, t.note, t.dispatched_by, t.dispatched_at, t.received_at,
+       (SELECT count(*) FROM transfer_lines l WHERE l.transfer_id = t.id)::integer AS line_count
+FROM transfers t
+JOIN bodegas bf ON bf.id = t.from_bodega_id
+JOIN bodegas bt ON bt.id = t.to_bodega_id
+WHERE (t.from_bodega_id = ANY($1::uuid[]) OR t.to_bodega_id = ANY($1::uuid[]))
+  AND ($2::text IS NULL OR t.status = $2)
+ORDER BY t.number DESC
+LIMIT $4 OFFSET $3
+`
+
+type ListTransfersParams struct {
+	BodegaIds []uuid.UUID
+	Status    pgtype.Text
+	Off       int32
+	Lim       int32
+}
+
+type ListTransfersRow struct {
+	ID           uuid.UUID
+	Number       int64
+	FromBodegaID uuid.UUID
+	FromCode     string
+	ToBodegaID   uuid.UUID
+	ToCode       string
+	Status       string
+	Note         string
+	DispatchedBy uuid.UUID
+	DispatchedAt pgtype.Timestamptz
+	ReceivedAt   pgtype.Timestamptz
+	LineCount    int32
+}
+
+func (q *Queries) ListTransfers(ctx context.Context, arg ListTransfersParams) ([]ListTransfersRow, error) {
+	rows, err := q.db.Query(ctx, listTransfers,
+		arg.BodegaIds,
+		arg.Status,
+		arg.Off,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTransfersRow
+	for rows.Next() {
+		var i ListTransfersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Number,
+			&i.FromBodegaID,
+			&i.FromCode,
+			&i.ToBodegaID,
+			&i.ToCode,
+			&i.Status,
+			&i.Note,
+			&i.DispatchedBy,
+			&i.DispatchedAt,
+			&i.ReceivedAt,
+			&i.LineCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockAdjustment = `-- name: LockAdjustment :one
 SELECT status, created_by, bodega_id FROM adjustments WHERE id = $1 FOR UPDATE
 `
@@ -441,6 +659,23 @@ func (q *Queries) LockCost(ctx context.Context, variantID uuid.UUID) (VariantCos
 	return i, err
 }
 
+const lockTransfer = `-- name: LockTransfer :one
+SELECT status, from_bodega_id, to_bodega_id FROM transfers WHERE id = $1 FOR UPDATE
+`
+
+type LockTransferRow struct {
+	Status       string
+	FromBodegaID uuid.UUID
+	ToBodegaID   uuid.UUID
+}
+
+func (q *Queries) LockTransfer(ctx context.Context, id uuid.UUID) (LockTransferRow, error) {
+	row := q.db.QueryRow(ctx, lockTransfer, id)
+	var i LockTransferRow
+	err := row.Scan(&i.Status, &i.FromBodegaID, &i.ToBodegaID)
+	return i, err
+}
+
 const productHasMovements = `-- name: ProductHasMovements :one
 SELECT EXISTS (SELECT 1 FROM stock_movements m JOIN variants v ON v.id = m.variant_id WHERE v.product_id = $1)
 `
@@ -450,6 +685,20 @@ func (q *Queries) ProductHasMovements(ctx context.Context, productID uuid.UUID) 
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const receiveTransfer = `-- name: ReceiveTransfer :exec
+UPDATE transfers SET status = 'recibido', received_by = $2, received_at = now() WHERE id = $1
+`
+
+type ReceiveTransferParams struct {
+	ID         uuid.UUID
+	ReceivedBy *uuid.UUID
+}
+
+func (q *Queries) ReceiveTransfer(ctx context.Context, arg ReceiveTransferParams) error {
+	_, err := q.db.Exec(ctx, receiveTransfer, arg.ID, arg.ReceivedBy)
+	return err
 }
 
 const setBalance = `-- name: SetBalance :exec
@@ -486,6 +735,53 @@ type SetCostParams struct {
 func (q *Queries) SetCost(ctx context.Context, arg SetCostParams) error {
 	_, err := q.db.Exec(ctx, setCost, arg.VariantID, arg.AvgCost, arg.QtyTotal)
 	return err
+}
+
+const transferLines = `-- name: TransferLines :many
+SELECT l.transfer_id, l.line_no, l.variant_id, l.qty, l.unit_cost, v.sku, p.name AS product_name
+FROM transfer_lines l
+JOIN variants v ON v.id = l.variant_id
+JOIN products p ON p.id = v.product_id
+WHERE l.transfer_id = $1
+ORDER BY l.line_no
+`
+
+type TransferLinesRow struct {
+	TransferID  uuid.UUID
+	LineNo      int32
+	VariantID   uuid.UUID
+	Qty         pgtype.Numeric
+	UnitCost    pgtype.Numeric
+	Sku         string
+	ProductName string
+}
+
+func (q *Queries) TransferLines(ctx context.Context, transferID uuid.UUID) ([]TransferLinesRow, error) {
+	rows, err := q.db.Query(ctx, transferLines, transferID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TransferLinesRow
+	for rows.Next() {
+		var i TransferLinesRow
+		if err := rows.Scan(
+			&i.TransferID,
+			&i.LineNo,
+			&i.VariantID,
+			&i.Qty,
+			&i.UnitCost,
+			&i.Sku,
+			&i.ProductName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const variantBySKU = `-- name: VariantBySKU :one

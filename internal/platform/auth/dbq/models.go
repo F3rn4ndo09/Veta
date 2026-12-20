@@ -208,6 +208,29 @@ type Tercero struct {
 	DisplayName         pgtype.Text
 }
 
+type Transfer struct {
+	ID           uuid.UUID
+	Number       int64
+	FromBodegaID uuid.UUID
+	ToBodegaID   uuid.UUID
+	Status       string
+	Note         string
+	DispatchedBy uuid.UUID
+	DispatchedAt pgtype.Timestamptz
+	ReceivedBy   *uuid.UUID
+	ReceivedAt   pgtype.Timestamptz
+	CancelledBy  *uuid.UUID
+	CancelledAt  pgtype.Timestamptz
+}
+
+type TransferLine struct {
+	TransferID uuid.UUID
+	LineNo     int32
+	VariantID  uuid.UUID
+	Qty        pgtype.Numeric
+	UnitCost   pgtype.Numeric
+}
+
 type User struct {
 	ID           uuid.UUID
 	Email        string
