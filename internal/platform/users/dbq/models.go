@@ -33,6 +33,18 @@ type AdjustmentLine struct {
 	UnitCost     pgtype.Numeric
 }
 
+type ApiToken struct {
+	ID         uuid.UUID
+	Name       string
+	Prefix     string
+	TokenHash  []byte
+	Scopes     []string
+	CreatedBy  *uuid.UUID
+	CreatedAt  pgtype.Timestamptz
+	LastUsedAt pgtype.Timestamptz
+	RevokedAt  pgtype.Timestamptz
+}
+
 type AuditLog struct {
 	ID        int64
 	At        pgtype.Timestamptz

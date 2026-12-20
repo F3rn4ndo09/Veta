@@ -22,6 +22,7 @@ import (
 	"github.com/f3rn4ndo09/veta/internal/core/sedes"
 	"github.com/f3rn4ndo09/veta/internal/core/terceros"
 	"github.com/f3rn4ndo09/veta/internal/inventory"
+	"github.com/f3rn4ndo09/veta/internal/platform/apitokens"
 	"github.com/f3rn4ndo09/veta/internal/platform/audit"
 	"github.com/f3rn4ndo09/veta/internal/platform/auth"
 	"github.com/f3rn4ndo09/veta/internal/platform/config"
@@ -31,6 +32,7 @@ import (
 	"github.com/f3rn4ndo09/veta/internal/platform/httpx"
 	"github.com/f3rn4ndo09/veta/internal/platform/rbac"
 	"github.com/f3rn4ndo09/veta/internal/platform/users"
+	"github.com/f3rn4ndo09/veta/internal/storefront"
 	"github.com/f3rn4ndo09/veta/internal/web"
 )
 
@@ -96,6 +98,11 @@ func buildMux(cfg config.Config, pool *pgxpool.Pool) http.Handler {
 	catalogSvc := catalog.NewService(pool).WithMovementChecker(inventory.Checker{})
 	catalog.NewHandler(catalog.HandlerDeps{Service: catalogSvc, Can: can, Costs: inventorySvc.AvgCosts}).Register(mux, guard)
 	inventory.NewHandler(inventory.HandlerDeps{Service: inventorySvc, Can: canIn}).Register(mux, guard)
+	// Service tokens: administered by people with sistema.integraciones.*,
+	// used by veta-public on the internal, session-less, read-only routes.
+	tokenSvc := apitokens.NewService(pool)
+	apitokens.NewHandler(tokenSvc).Register(mux, guard)
+	storefront.NewHandler(storefront.NewService(pool), fileStore).Register(mux, apitokens.Middleware(tokenSvc, apitokens.ScopeCatalogRead))
 	mux.Handle("GET /api/v1/audit", guard(string(rbac.AuditoriaVer))(audit.Handler(pool)))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

@@ -17,6 +17,7 @@ import (
 	"github.com/f3rn4ndo09/veta/internal/core/sedes"
 	"github.com/f3rn4ndo09/veta/internal/core/terceros"
 	"github.com/f3rn4ndo09/veta/internal/inventory"
+	"github.com/f3rn4ndo09/veta/internal/platform/apitokens"
 	"github.com/f3rn4ndo09/veta/internal/platform/config"
 	"github.com/f3rn4ndo09/veta/internal/platform/db/testdb"
 	"github.com/f3rn4ndo09/veta/internal/platform/files"
@@ -124,6 +125,50 @@ func TestBuildMux_FilesRouteProtected(t *testing.T) {
 	buildMux(config.Config{BaseURL: "https://veta.test", FilesDir: t.TempDir()}, pool).ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/files/"+strings.Repeat("a", 64), nil))
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("got %d, want 401", rec.Code)
+	}
+}
+
+func TestIntegrationPermissionKeysMatchCatalog(t *testing.T) {
+	for _, p := range []struct{ got, want string }{
+		{apitokens.PermVer, string(rbac.IntegracionesVer)}, {apitokens.PermEditar, string(rbac.IntegracionesEditar)},
+	} {
+		if p.got != p.want || !rbac.Valid(p.got) {
+			t.Errorf("%q vs catalog %q", p.got, p.want)
+		}
+	}
+}
+
+func TestBuildMux_IntegrationTokensProtected(t *testing.T) {
+	pool := testdb.New(t)
+	rec := httptest.NewRecorder()
+	buildMux(config.Config{BaseURL: "https://veta.test"}, pool).ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/integrations/tokens", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("got %d, want 401", rec.Code)
+	}
+}
+
+// The internal routes take a service token, not a session: without one they
+// answer 401 (not the SPA, not a session error); with one they serve.
+func TestBuildMux_InternalCatalogNeedsServiceToken(t *testing.T) {
+	pool := testdb.New(t)
+	mux := buildMux(config.Config{BaseURL: "https://veta.test", FilesDir: t.TempDir()}, pool)
+	for _, path := range []string{"/api/internal/v1/catalog", "/api/internal/v1/files/" + strings.Repeat("a", 64)} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("%s without token: %d, want 401", path, rec.Code)
+		}
+	}
+	plain, _, err := apitokens.NewService(pool).Issue(context.Background(), "veta-public", []string{apitokens.ScopeCatalogRead})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	r := httptest.NewRequest("GET", "/api/internal/v1/catalog", nil)
+	r.Header.Set("Authorization", "Bearer "+plain)
+	mux.ServeHTTP(rec, r)
+	if rec.Code != http.StatusOK || rec.Header().Get("ETag") == "" {
+		t.Fatalf("with token: %d %s", rec.Code, rec.Body)
 	}
 }
 
