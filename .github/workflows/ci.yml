@@ -29,6 +29,10 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make lint test
+      # veta-public is a separate binary: it must build without the SPA and
+      # without linking the database driver.
+      - run: go build -o /dev/null ./cmd/veta-public
+      - run: "! go list -deps ./cmd/veta-public | grep -q jackc/pgx"
 
   web:
     runs-on: ubuntu-latest
@@ -62,6 +66,8 @@ jobs:
       - uses: actions/checkout@v7
       - name: shellcheck
         run: shellcheck deploy/scripts/*.sh deploy/postgres/*.sh
+      - name: veta-public image
+        run: docker build -f deploy/public/Dockerfile --build-arg VERSION=ci -t veta-public:ci .
       - name: make smoke
         # Explicit bash: runs with -eo pipefail, so a failing smoke fails the step.
         shell: bash

@@ -1,0 +1,32 @@
+# Public front of veta-public: automatic HTTPS (ACME) for the website's API
+# host. Only /v1/* is exposed; /healthz stays on the internal probe port.
+{
+	email {$VETA_PUBLIC_ACME_EMAIL}
+}
+
+{$VETA_PUBLIC_HOSTNAME} {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+	@api path /v1/*
+	handle @api {
+		# Overwrite whatever the client sent: veta-public rate-limits by this IP.
+		reverse_proxy veta-public:8090 {
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+	handle {
+		respond "Not Found" 404
+	}
+	log {
+		output stdout
+		format json
+	}
+}
+
+# Container health probe; never published.
+http://127.0.0.1:8081 {
+	respond /healthz "ok" 200
+}

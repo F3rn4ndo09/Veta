@@ -1,0 +1,239 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Veta — API pública del catálogo",
+    "version": "1.0.0",
+    "description": "Catálogo publicado de SupellexHome, de solo lectura. Lo sirve veta-public desde una instantánea del ERP que se renueva cada minuto. Los montos viajan como cadena con dos decimales, en COP e IVA incluido. Nunca expone costos, saldos por bodega, terceros ni usuarios."
+  },
+  "servers": [{ "url": "/" }],
+  "paths": {
+    "/v1/categories": {
+      "get": {
+        "operationId": "listCategories",
+        "summary": "Categorías activas",
+        "responses": {
+          "200": {
+            "description": "Categorías en orden de presentación",
+            "headers": { "ETag": { "$ref": "#/components/headers/ETag" } },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["items"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": { "type": "array", "items": { "$ref": "#/components/schemas/Category" } }
+                  }
+                }
+              }
+            }
+          },
+          "304": { "description": "Sin cambios desde el ETag enviado en If-None-Match" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/v1/products": {
+      "get": {
+        "operationId": "listProducts",
+        "summary": "Productos publicados",
+        "parameters": [
+          { "name": "category", "in": "query", "description": "Código de categoría (SOF, CAM…)", "schema": { "type": "string", "pattern": "^[A-Z]{3}$" } },
+          { "name": "space", "in": "query", "description": "Espacio exacto (Sala, Comedor…)", "schema": { "type": "string", "maxLength": 100 } },
+          { "name": "q", "in": "query", "description": "Texto en el nombre o el SKU, sin distinguir mayúsculas ni tildes", "schema": { "type": "string", "maxLength": 100 } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 24 } },
+          { "name": "offset", "in": "query", "schema": { "type": "integer", "minimum": 0, "default": 0 } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Una página de productos, ordenados por slug",
+            "headers": { "ETag": { "$ref": "#/components/headers/ETag" } },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["items", "total", "limit", "offset"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": { "type": "array", "items": { "$ref": "#/components/schemas/Product" } },
+                    "total": { "type": "integer", "minimum": 0 },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 100 },
+                    "offset": { "type": "integer", "minimum": 0 }
+                  }
+                }
+              }
+            }
+          },
+          "304": { "description": "Sin cambios desde el ETag enviado en If-None-Match" },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/v1/products/{slug}": {
+      "get": {
+        "operationId": "getProduct",
+        "summary": "Un producto publicado",
+        "parameters": [
+          { "name": "slug", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "El producto",
+            "headers": { "ETag": { "$ref": "#/components/headers/ETag" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Product" } } }
+          },
+          "304": { "description": "Sin cambios desde el ETag enviado en If-None-Match" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/v1/images/{sha256}": {
+      "get": {
+        "operationId": "getImage",
+        "summary": "Imagen de un producto publicado, por el SHA-256 de su contenido",
+        "parameters": [
+          { "name": "sha256", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[0-9a-f]{64}$" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "La imagen. Cache-Control: public, max-age=31536000, immutable",
+            "content": {
+              "image/jpeg": { "schema": { "type": "string", "contentMediaType": "image/jpeg" } },
+              "image/png": { "schema": { "type": "string", "contentMediaType": "image/png" } },
+              "image/webp": { "schema": { "type": "string", "contentMediaType": "image/webp" } }
+            }
+          },
+          "304": { "description": "Sin cambios desde el ETag enviado en If-None-Match" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "502": { "$ref": "#/components/responses/BadGateway" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/healthz": {
+      "get": {
+        "operationId": "health",
+        "summary": "Estado del servicio y de su instantánea",
+        "responses": {
+          "200": {
+            "description": "El proceso responde; stale indica una instantánea de más de 15 minutos",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["status", "has_snapshot", "stale", "last_sync_at", "products"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "status": { "type": "string", "enum": ["ok", "degraded"] },
+                    "has_snapshot": { "type": "boolean" },
+                    "stale": { "type": "boolean" },
+                    "last_sync_at": { "type": ["string", "null"], "format": "date-time" },
+                    "products": { "type": "integer", "minimum": 0 }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "headers": {
+      "ETag": { "description": "Derivado del ETag de la instantánea y de la consulta", "schema": { "type": "string" } }
+    },
+    "responses": {
+      "BadRequest": { "description": "Parámetro inválido", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "NotFound": { "description": "No existe o no está publicado", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "RateLimited": { "description": "Demasiadas solicitudes desde esta IP", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "BadGateway": { "description": "El ERP no entregó la imagen", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "Unavailable": { "description": "Aún no hay catálogo (catalog_unavailable)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": ["error"],
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": ["code", "message"],
+            "additionalProperties": false,
+            "properties": { "code": { "type": "string" }, "message": { "type": "string" } }
+          }
+        }
+      },
+      "Category": {
+        "type": "object",
+        "required": ["code", "name", "position", "parent_code"],
+        "additionalProperties": false,
+        "properties": {
+          "code": { "type": "string", "pattern": "^[A-Z]{3}$" },
+          "name": { "type": "string" },
+          "position": { "type": "integer" },
+          "parent_code": { "type": ["string", "null"], "pattern": "^[A-Z]{3}$" }
+        }
+      },
+      "Product": {
+        "type": "object",
+        "required": ["slug", "name", "description", "category_code", "materials", "dimensions", "spaces", "collections", "item_type", "lead_time_days", "variants", "images"],
+        "additionalProperties": false,
+        "properties": {
+          "slug": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+          "name": { "type": "string" },
+          "description": { "type": "string", "description": "Texto plano; los párrafos van separados por una línea en blanco" },
+          "category_code": { "type": "string", "pattern": "^[A-Z]{3}$" },
+          "materials": { "type": "string" },
+          "dimensions": { "type": "string" },
+          "spaces": { "type": "array", "items": { "type": "string" } },
+          "collections": { "type": "array", "items": { "type": "string" } },
+          "item_type": { "type": "string", "enum": ["stock", "bajo_pedido"] },
+          "lead_time_days": { "type": ["integer", "null"], "minimum": 0, "maximum": 365 },
+          "variants": { "type": "array", "minItems": 1, "items": { "$ref": "#/components/schemas/Variant" } },
+          "images": { "type": "array", "items": { "$ref": "#/components/schemas/Image" } }
+        }
+      },
+      "Variant": {
+        "type": "object",
+        "required": ["sku", "attributes", "price", "currency", "availability"],
+        "additionalProperties": false,
+        "properties": {
+          "sku": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9-]{2,39}$" },
+          "attributes": { "type": "object", "additionalProperties": { "type": "string" } },
+          "price": { "type": "string", "pattern": "^[0-9]+\\.[0-9]{2}$", "description": "COP, IVA incluido" },
+          "currency": { "type": "string", "const": "COP" },
+          "availability": { "type": "array", "items": { "$ref": "#/components/schemas/Availability" } }
+        }
+      },
+      "Availability": {
+        "type": "object",
+        "required": ["sede_code", "in_stock", "quantity", "made_to_order"],
+        "additionalProperties": false,
+        "properties": {
+          "sede_code": { "type": "string" },
+          "in_stock": { "type": "boolean" },
+          "quantity": { "type": "integer", "minimum": 0, "maximum": 10, "description": "Unidades disponibles, recortadas a 10" },
+          "made_to_order": { "type": "boolean" }
+        }
+      },
+      "Image": {
+        "type": "object",
+        "required": ["sha256", "width", "height", "alt"],
+        "additionalProperties": false,
+        "properties": {
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Se descarga en /v1/images/{sha256}" },
+          "width": { "type": "integer", "minimum": 0 },
+          "height": { "type": "integer", "minimum": 0 },
+          "alt": { "type": "string" },
+          "variant_sku": { "type": "string" }
+        }
+      }
+    }
+  }
+}

@@ -9,3 +9,4 @@ internal/web/dist/*
 *.out
 /deploy/.previous-version
 /deploy/.backup-check-state
+/deploy/public/erp-ca.crt
