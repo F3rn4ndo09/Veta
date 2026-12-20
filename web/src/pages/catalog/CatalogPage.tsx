@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import { api, errorMessage, query, type ListResponse } from '../../api'
 import { useSession } from '../../auth/session'
 import { Alert, Badge, Card, Empty, PageHeader, Pager, SelectField, TableWrap, TextField } from '../../components/ui'
+import { SectionTabs } from '../SectionTabs'
 import { ITEM_TYPES, itemTypeLabel, PERM, type Category, type ProductSummary } from './types'
 
 const PAGE = 20
@@ -61,6 +62,7 @@ export function CatalogPage() {
           <Link to="/catalogo/nuevo" className={linkButton + ' border-transparent bg-brand text-white hover:bg-brand-600'}>Nuevo producto</Link>
         )}
       </PageHeader>
+      <SectionTabs />
       <Card>
         <div className="grid grid-cols-1 gap-4 md:grid-cols-[2fr_1fr_1fr_1fr_1fr]">
           <TextField label="Buscar por nombre o SKU" type="search" value={q} onChange={(e) => setQ(e.target.value)} autoComplete="off" />

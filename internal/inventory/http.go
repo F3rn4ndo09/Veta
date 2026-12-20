@@ -498,6 +498,7 @@ func (h *Handler) decideAdjustment(approve bool) http.HandlerFunc {
 
 type reportBody struct {
 	Error   *errDetail `json:"error,omitempty"`
+	Lines   int        `json:"lines"`
 	Applied int        `json:"applied"`
 	Errors  []string   `json:"errors"`
 }
@@ -508,6 +509,17 @@ type errDetail struct {
 }
 
 func (h *Handler) initialBalances(w http.ResponseWriter, r *http.Request) {
+	// dry_run=true checks the file and reports its lines without applying
+	// any, so the screen can show the per-line report before confirming.
+	run := h.d.Service.ImportInitialBalances
+	switch r.URL.Query().Get("dry_run") {
+	case "", "false":
+	case "true":
+		run = h.d.Service.CheckInitialBalances
+	default:
+		httpx.WriteError(w, http.StatusUnprocessableEntity, "dry_run", "dry_run debe ser true o false")
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxUpload+64<<10)
 	f, _, err := r.FormFile("file")
 	if err != nil {
@@ -515,12 +527,12 @@ func (h *Handler) initialBalances(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
-	rep, err := h.d.Service.ImportInitialBalances(r.Context(), f, func(sede uuid.UUID) (bool, error) {
+	rep, err := run(r.Context(), f, func(sede uuid.UUID) (bool, error) {
 		return h.d.Can(r, PermAjustar, &sede)
 	})
 	switch {
 	case err == nil:
-		httpx.WriteJSON(w, http.StatusOK, reportBody{Applied: rep.Applied, Errors: rep.Errors})
+		httpx.WriteJSON(w, http.StatusOK, reportBody{Lines: rep.Lines, Applied: rep.Applied, Errors: rep.Errors})
 	case errors.Is(err, ErrForbidden):
 		httpx.WriteJSON(w, http.StatusForbidden, reportBody{Error: &errDetail{"forbidden", "El archivo incluye bodegas de sedes en las que no puede ajustar inventario"}, Errors: rep.Errors})
 	case errors.Is(err, ErrInvalidImport):

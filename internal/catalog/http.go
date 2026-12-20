@@ -61,6 +61,7 @@ func (h *Handler) Register(mux *http.ServeMux, guard func(perm string) func(http
 	route("GET /api/v1/catalog/products/{id}", PermVer, h.getProduct)
 	route("PATCH /api/v1/catalog/products/{id}", PermEditar, h.patchProduct)
 	route("POST /api/v1/catalog/products/{id}/variants", PermEditar, h.addVariant)
+	route("GET /api/v1/catalog/variants", PermVer, h.searchVariants)
 	route("PATCH /api/v1/catalog/variants/{id}", PermEditar, h.patchVariant)
 	route("GET /api/v1/catalog/variants/{id}/prices", PermVer, h.priceHistory)
 	route("PUT /api/v1/catalog/variants/{id}/prices/{list}", PermPrecios, h.setPrice)
@@ -421,6 +422,14 @@ func (h *Handler) priceHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items, err := h.d.Service.PriceHistory(r.Context(), id)
+	if h.fail(w, r, err) {
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (h *Handler) searchVariants(w http.ResponseWriter, r *http.Request) {
+	items, err := h.d.Service.SearchVariants(r.Context(), r.URL.Query().Get("q"))
 	if h.fail(w, r, err) {
 		return
 	}

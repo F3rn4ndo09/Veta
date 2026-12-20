@@ -9,6 +9,12 @@ import { AuditPage } from './pages/AuditPage'
 import { CatalogPage } from './pages/catalog/CatalogPage'
 import { CategoriesPage } from './pages/catalog/CategoriesPage'
 import { ProductPage } from './pages/catalog/ProductPage'
+import { AdjustmentsPage } from './pages/inventory/AdjustmentsPage'
+import { InitialBalancesPage } from './pages/inventory/InitialBalancesPage'
+import { KardexPage } from './pages/inventory/KardexPage'
+import { StockPage } from './pages/inventory/StockPage'
+import { TransfersPage } from './pages/inventory/TransfersPage'
+import { ValuationPage } from './pages/inventory/ValuationPage'
 import { ChangePasswordPage } from './pages/ChangePasswordPage'
 import { Dashboard } from './pages/Dashboard'
 import { RolesPage } from './pages/RolesPage'
@@ -87,6 +93,12 @@ function AppRoutes() {
           <Route path="catalogo/nuevo" element={<RequirePermission permission="operacion.catalogo.ver"><ProductPage /></RequirePermission>} />
           <Route path="catalogo/categorias" element={<RequirePermission permission="operacion.catalogo.ver"><CategoriesPage /></RequirePermission>} />
           <Route path="catalogo/:id" element={<RequirePermission permission="operacion.catalogo.ver"><ProductPage /></RequirePermission>} />
+          <Route path="inventario" element={<RequirePermission permission="operacion.inventario.ver"><StockPage /></RequirePermission>} />
+          <Route path="inventario/kardex" element={<RequirePermission permission="operacion.inventario.ver"><KardexPage /></RequirePermission>} />
+          <Route path="inventario/ajustes" element={<RequirePermission permission="operacion.inventario.ver"><AdjustmentsPage /></RequirePermission>} />
+          <Route path="inventario/traslados" element={<RequirePermission permission="operacion.inventario.ver"><TransfersPage /></RequirePermission>} />
+          <Route path="inventario/saldos-iniciales" element={<RequirePermission permission="operacion.inventario.ajustar"><InitialBalancesPage /></RequirePermission>} />
+          <Route path="inventario/valorizacion" element={<RequirePermission permission="operacion.catalogo.costos"><ValuationPage /></RequirePermission>} />
           <Route path="bitacora" element={<RequirePermission permission="sistema.auditoria.ver"><AuditPage /></RequirePermission>} />
           <Route path="*" element={<section className="rounded-lg bg-white p-6"><h1 className="m-0 font-serif text-2xl font-medium">Página no encontrada</h1></section>} />
         </Route>

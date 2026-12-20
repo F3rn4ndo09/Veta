@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import { api, ApiError, errorMessage, type ListResponse } from '../../api'
 import { useSession } from '../../auth/session'
 import { Alert, Badge, Button, Card, Empty, fieldError, PageHeader, SelectField, TableWrap, TextField } from '../../components/ui'
+import { SectionTabs } from '../SectionTabs'
 import { PERM, type Category } from './types'
 
 /** Category list with create and activate/deactivate. The code is fixed once created: it is part of every SKU. */
@@ -61,6 +62,7 @@ export function CategoriesPage() {
       <PageHeader eyebrow="Catálogo" title="Categorías">
         <Link to="/catalogo" className="text-sm text-brand-700 underline-offset-2 hover:underline">Volver al catálogo</Link>
       </PageHeader>
+      <SectionTabs />
       <Card>
         {error && <Alert>{error}</Alert>}
         {items === null ? (

@@ -168,3 +168,12 @@ JOIN price_lists pl ON pl.id = vp.price_list_id
 WHERE vp.variant_id = $1
 ORDER BY vp.valid_from DESC, pl.code
 LIMIT 500;
+
+-- name: SearchVariants :many
+-- Variants whose SKU or product name matches (escaped LIKE patterns), for
+-- pickers: active ones first, then by product name.
+SELECT v.id, v.sku, v.product_id, p.name AS product_name, p.item_type, (v.active AND p.active)::boolean AS active
+FROM variants v JOIN products p ON p.id = v.product_id
+WHERE v.sku LIKE sqlc.arg('sku_pattern')::text OR p.name ILIKE sqlc.arg('name_pattern')::text
+ORDER BY (v.active AND p.active) DESC, p.name, v.position
+LIMIT sqlc.arg('lim');

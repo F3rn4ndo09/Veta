@@ -9,11 +9,14 @@
 export class ApiError extends Error {
   readonly status: number
   readonly code: string
-  constructor(status: number, code: string, message: string) {
+  /** The parsed response body, for errors that carry more than code and message. */
+  readonly data: unknown
+  constructor(status: number, code: string, message: string, data: unknown = null) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
+    this.data = data
   }
 }
 
@@ -59,7 +62,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   if (res.ok) return data as T
 
   const detail = (data as { error?: { code?: string; message?: string } } | null)?.error
-  const err = new ApiError(res.status, detail?.code ?? 'unknown', detail?.message || GENERIC)
+  const err = new ApiError(res.status, detail?.code ?? 'unknown', detail?.message || GENERIC, data)
   if (res.status === 401 && !FORM_401.has(err.code)) handlers.onUnauthenticated()
   if (res.status === 403 && err.code === 'mfa_enrollment_required') handlers.onMfaEnrollment()
   throw err

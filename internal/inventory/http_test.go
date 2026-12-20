@@ -130,3 +130,32 @@ func TestInitialBalances_HTTP(t *testing.T) {
 		t.Fatalf("stock: %v %v", ok, err)
 	}
 }
+
+func TestInitialBalances_DryRunAppliesNothing(t *testing.T) {
+	e := newHTTP(t)
+	product(t, e.pool, "Mesa Nogal", "stock", "MESA-NOGAL")
+	const ajustar = "operacion.inventario.ajustar"
+	body, ct := multipartCSV(t, "sku,bodega,cantidad,costo_unitario\nMESA-NOGAL,BAQ-PPAL,4,250000\n")
+	rec := e.do("POST", "/api/v1/inventory/initial-balances?dry_run=true", body, ct, ajustar+"@BAQ")
+	var rep struct {
+		Applied int
+		Lines   int
+		Errors  []string
+	}
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &rep) != nil || rep.Applied != 0 || rep.Lines != 1 || len(rep.Errors) != 0 {
+		t.Fatalf("dry run: %d %s", rec.Code, rec.Body)
+	}
+	if ok, err := inventory.NewService(e.pool).HasStock(context.Background(), bodegaID(t, e.pool, "BAQ-PPAL")); err != nil || ok {
+		t.Fatalf("dry run applied stock: %v %v", ok, err)
+	}
+	body, ct = multipartCSV(t, "sku,bodega,cantidad,costo_unitario\nMESA-NOGAL,BAQ-PPAL,4,250000\nNO-EXISTE,BAQ-PPAL,1,1\n")
+	rec = e.do("POST", "/api/v1/inventory/initial-balances?dry_run=true", body, ct, ajustar+"@BAQ")
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "línea 3: SKU no existe") {
+		t.Fatalf("dry run with errors: %d %s", rec.Code, rec.Body)
+	}
+	body, ct = multipartCSV(t, "sku,bodega,cantidad,costo_unitario\nMESA-NOGAL,BAQ-PPAL,4,250000\n")
+	rec = e.do("POST", "/api/v1/inventory/initial-balances?dry_run=maybe", body, ct, ajustar+"@BAQ")
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "dry_run") {
+		t.Fatalf("bad dry_run: %d %s", rec.Code, rec.Body)
+	}
+}

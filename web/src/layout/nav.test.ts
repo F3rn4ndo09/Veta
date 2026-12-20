@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { NAV, visibleNav } from './nav'
+import { isActive, NAV, visibleNav } from './nav'
 
 const ALL = [
   'sistema.usuarios.ver', 'sistema.usuarios.crear', 'sistema.usuarios.editar', 'sistema.usuarios.desactivar',
@@ -52,5 +52,10 @@ describe('visibleNav', () => {
     const before = JSON.stringify(NAV)
     visibleNav(NAV, [])
     expect(JSON.stringify(NAV)).toBe(before)
+  })
+  it('points "Catálogo e inventario" at /inventario for users with only operacion.inventario.ver', () => {
+    const item = visibleNav(NAV, ['operacion.inventario.ver']).flatMap((g) => g.items).find((i) => i.label === 'Catálogo e inventario')
+    expect(item?.path).toBe('/inventario')
+    expect(isActive(item!, '/inventario/kardex')).toBe(true)
   })
 })

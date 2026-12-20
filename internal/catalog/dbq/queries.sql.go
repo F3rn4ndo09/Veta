@@ -829,6 +829,58 @@ func (q *Queries) SearchProducts(ctx context.Context, arg SearchProductsParams) 
 	return items, nil
 }
 
+const searchVariants = `-- name: SearchVariants :many
+SELECT v.id, v.sku, v.product_id, p.name AS product_name, p.item_type, (v.active AND p.active)::boolean AS active
+FROM variants v JOIN products p ON p.id = v.product_id
+WHERE v.sku LIKE $1::text OR p.name ILIKE $2::text
+ORDER BY (v.active AND p.active) DESC, p.name, v.position
+LIMIT $3
+`
+
+type SearchVariantsParams struct {
+	SkuPattern  string
+	NamePattern string
+	Lim         int32
+}
+
+type SearchVariantsRow struct {
+	ID          uuid.UUID
+	Sku         string
+	ProductID   uuid.UUID
+	ProductName string
+	ItemType    string
+	Active      bool
+}
+
+// Variants whose SKU or product name matches (escaped LIKE patterns), for
+// pickers: active ones first, then by product name.
+func (q *Queries) SearchVariants(ctx context.Context, arg SearchVariantsParams) ([]SearchVariantsRow, error) {
+	rows, err := q.db.Query(ctx, searchVariants, arg.SkuPattern, arg.NamePattern, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SearchVariantsRow
+	for rows.Next() {
+		var i SearchVariantsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Sku,
+			&i.ProductID,
+			&i.ProductName,
+			&i.ItemType,
+			&i.Active,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setImagePosition = `-- name: SetImagePosition :exec
 UPDATE product_images SET position = $2 WHERE id = $1
 `

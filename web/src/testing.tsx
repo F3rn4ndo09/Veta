@@ -21,11 +21,15 @@ export function apiError(status: number, code: string, message: string): Respons
  * handler, a Response (answered as a fresh clone each time) or a JSON body
  * answered with 200. Unknown routes answer 404.
  */
-export function mockFetch(routes: Record<string, Handler | Response | object>, permissions: string[] = []) {
+export function mockFetch(
+  routes: Record<string, Handler | Response | object>,
+  permissions: string[] = [],
+  scope: { sedes?: string[]; all_sedes?: boolean } = {},
+) {
   const all: Record<string, Handler | Response | object> = {
     'GET /api/v1/auth/me': {
       user: { id: 'u1', email: 'a@supellex.co', full_name: 'Ana', totp_enabled: true },
-      permissions, sedes: [], all_sedes: true, mfa_enrollment_required: false,
+      permissions, sedes: scope.sedes ?? [], all_sedes: scope.all_sedes ?? scope.sedes === undefined, mfa_enrollment_required: false,
     },
     ...routes,
   }

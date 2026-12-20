@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 	// The runtime image has no zoneinfo; embed it for America/Bogota.
 	_ "time/tzdata"
@@ -161,4 +162,37 @@ func (s *Service) CurrentPrice(ctx context.Context, variantID uuid.UUID, listCod
 		return decimal.Decimal{}, false, fmt.Errorf("catalog: price: %w", err)
 	}
 	return d, true, nil
+}
+
+// VariantHit is one result of SearchVariants.
+type VariantHit struct {
+	ID          uuid.UUID `json:"id"`
+	SKU         string    `json:"sku"`
+	ProductID   uuid.UUID `json:"product_id"`
+	ProductName string    `json:"product_name"`
+	ItemType    string    `json:"item_type"`
+	Active      bool      `json:"active"`
+}
+
+// maxVariantHits bounds SearchVariants: it feeds pickers, not listings.
+const maxVariantHits = 20
+
+// SearchVariants finds up to 20 variants by SKU (case ignored) or product
+// name. An empty q returns none.
+func (s *Service) SearchVariants(ctx context.Context, q string) ([]VariantHit, error) {
+	q = strings.TrimSpace(q)
+	out := []VariantHit{}
+	if q == "" {
+		return out, nil
+	}
+	rows, err := dbq.New(db.ConnFrom(ctx, s.pool)).SearchVariants(ctx, dbq.SearchVariantsParams{
+		SkuPattern: contains(strings.ToUpper(q)), NamePattern: contains(q), Lim: maxVariantHits,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("catalog: search variants: %w", err)
+	}
+	for _, r := range rows {
+		out = append(out, VariantHit{ID: r.ID, SKU: r.Sku, ProductID: r.ProductID, ProductName: r.ProductName, ItemType: r.ItemType, Active: r.Active})
+	}
+	return out, nil
 }

@@ -63,6 +63,8 @@ func (s *Service) AvgCosts(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]
 
 // ImportReport is the outcome of an initial balance import.
 type ImportReport struct {
+	// Lines is the number of valid lines read from the file.
+	Lines   int      `json:"lines"`
 	Applied int      `json:"applied"`
 	Errors  []string `json:"errors"`
 }
@@ -88,10 +90,26 @@ type importLine struct {
 // ErrInvalidImport (ErrForbidden) with the errors by line. A nil allow
 // accepts every bodega.
 func (s *Service) ImportInitialBalances(ctx context.Context, r io.Reader, allow AllowFunc) (ImportReport, error) {
+	lines, rep, err := s.readImport(ctx, r, allow)
+	if err != nil {
+		return rep, err
+	}
+	return s.applyImport(ctx, lines, rep)
+}
+
+// CheckInitialBalances validates a file as ImportInitialBalances does and
+// reports its valid lines, without applying any.
+func (s *Service) CheckInitialBalances(ctx context.Context, r io.Reader, allow AllowFunc) (ImportReport, error) {
+	_, rep, err := s.readImport(ctx, r, allow)
+	return rep, err
+}
+
+// readImport parses and checks every line of an initial-balances file.
+func (s *Service) readImport(ctx context.Context, r io.Reader, allow AllowFunc) ([]importLine, ImportReport, error) {
 	rep := ImportReport{Errors: []string{}}
 	raw, err := io.ReadAll(io.LimitReader(r, 4<<20))
 	if err != nil {
-		return rep, fmt.Errorf("inventory: read import: %w", err)
+		return nil, rep, fmt.Errorf("inventory: read import: %w", err)
 	}
 	cr := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf"))))
 	cr.FieldsPerRecord = len(importHeader)
@@ -99,7 +117,7 @@ func (s *Service) ImportInitialBalances(ctx context.Context, r io.Reader, allow 
 	head, err := cr.Read()
 	if err != nil || !slices.Equal(lower(head), importHeader) {
 		rep.Errors = append(rep.Errors, "línea 1: el encabezado debe ser "+strings.Join(importHeader, ","))
-		return rep, ErrInvalidImport
+		return nil, rep, ErrInvalidImport
 	}
 	q := dbq.New(s.pool)
 	var lines []importLine
@@ -131,7 +149,7 @@ func (s *Service) ImportInitialBalances(ctx context.Context, r io.Reader, allow 
 			fail("SKU no existe")
 			continue
 		case err != nil:
-			return rep, fmt.Errorf("inventory: sku: %w", err)
+			return nil, rep, fmt.Errorf("inventory: sku: %w", err)
 		case v.ItemType != "stock" && v.ItemType != "insumo":
 			fail("el producto no lleva existencias (" + v.ItemType + ")")
 			continue
@@ -143,7 +161,7 @@ func (s *Service) ImportInitialBalances(ctx context.Context, r io.Reader, allow 
 			fail("bodega no existe")
 			continue
 		case err != nil:
-			return rep, fmt.Errorf("inventory: bodega: %w", err)
+			return nil, rep, fmt.Errorf("inventory: bodega: %w", err)
 		case !b.Active:
 			fail("bodega inactiva")
 			continue
@@ -153,7 +171,7 @@ func (s *Service) ImportInitialBalances(ctx context.Context, r io.Reader, allow 
 			ok, known := allowed[b.SedeID]
 			if !known {
 				if ok, err = allow(b.SedeID); err != nil {
-					return rep, err
+					return nil, rep, err
 				}
 				allowed[b.SedeID] = ok
 			}
@@ -180,15 +198,21 @@ func (s *Service) ImportInitialBalances(ctx context.Context, r io.Reader, allow 
 		lines = append(lines, l)
 	}
 	if forbidden {
-		return rep, ErrForbidden
+		return nil, rep, ErrForbidden
 	}
 	if len(rep.Errors) > 0 {
-		return rep, ErrInvalidImport
+		return nil, rep, ErrInvalidImport
 	}
 	if len(lines) == 0 {
 		rep.Errors = append(rep.Errors, "el archivo no tiene líneas")
-		return rep, ErrInvalidImport
+		return nil, rep, ErrInvalidImport
 	}
+	rep.Lines = len(lines)
+	return lines, rep, nil
+}
+
+// applyImport writes checked lines as opening movements in one transaction.
+func (s *Service) applyImport(ctx context.Context, lines []importLine, rep ImportReport) (ImportReport, error) {
 	// Fixed lock order across transactions: variant, then bodega.
 	slices.SortFunc(lines, func(a, b importLine) int {
 		if c := strings.Compare(a.variant.String(), b.variant.String()); c != 0 {
@@ -197,7 +221,7 @@ func (s *Service) ImportInitialBalances(ctx context.Context, r io.Reader, allow 
 		return strings.Compare(a.bodega.String(), b.bodega.String())
 	})
 	ref := uuid.New()
-	err = db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+	err := db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		for _, l := range lines {
 			cost := l.unitCost
 			_, err := Ledger{}.Apply(ctx, tx, Movement{

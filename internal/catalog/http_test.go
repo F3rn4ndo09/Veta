@@ -337,3 +337,38 @@ func TestPrices_History(t *testing.T) {
 		t.Fatalf("unknown variant: %d", rec.Code)
 	}
 }
+
+func TestSearchVariants_HTTP(t *testing.T) {
+	e := newHTTP(t)
+	p := e.product("Sofá Buscado")
+	sku := p.Variants[0].SKU
+	rec := e.do("GET", "/api/v1/catalog/variants?q="+strings.ToLower(sku), "", pVer)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("search: %d %s", rec.Code, rec.Body)
+	}
+	var out struct {
+		Items []struct {
+			ID          string `json:"id"`
+			SKU         string `json:"sku"`
+			ProductName string `json:"product_name"`
+			ItemType    string `json:"item_type"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Items) != 1 || out.Items[0].ID != p.Variants[0].ID.String() || out.Items[0].SKU != sku || out.Items[0].ProductName != "Sofá Buscado" || out.Items[0].ItemType == "" {
+		t.Fatalf("by sku = %+v", out.Items)
+	}
+	rec = e.do("GET", "/api/v1/catalog/variants?q=buscado", "", pVer)
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || len(out.Items) != 1 {
+		t.Fatalf("by name: %d %s", rec.Code, rec.Body)
+	}
+	rec = e.do("GET", "/api/v1/catalog/variants?q=no-hay-nada", "", pVer)
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || len(out.Items) != 0 {
+		t.Fatalf("none: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.do("GET", "/api/v1/catalog/variants?q=x", ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("no permission: %d", rec.Code)
+	}
+}
