@@ -18,3 +18,7 @@ func SecretForTest(ctx context.Context, m *MFA, id uuid.UUID) (string, error) {
 	b, err := m.aead.Open(u.TOTPSecret)
 	return string(b), err
 }
+
+// SetAfterLookupHook runs f right after Verify has looked up the session and
+// before its transaction starts (tests only).
+func SetAfterLookupHook(m *MFA, f func()) { m.afterLookup = f }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -21,6 +22,10 @@ type Config struct {
 	SessionAbsoluteTimeout time.Duration
 	Env                    string
 	TrustedProxies         []*net.IPNet
+	// LoginRatePerMin and LoginRateBurst bound, per client IP, the requests
+	// to login, the second factor and the password change.
+	LoginRatePerMin int
+	LoginRateBurst  int
 }
 
 // Load reads the configuration through getenv (usually os.Getenv).
@@ -58,6 +63,13 @@ func Load(getenv func(string) string) (Config, error) {
 		errs = append(errs, err)
 	}
 
+	if cfg.LoginRatePerMin, err = positiveInt(getenv, "VETA_LOGIN_RATE_PER_MIN", 10); err != nil {
+		errs = append(errs, err)
+	}
+	if cfg.LoginRateBurst, err = positiveInt(getenv, "VETA_LOGIN_RATE_BURST", 10); err != nil {
+		errs = append(errs, err)
+	}
+
 	if len(errs) > 0 {
 		return Config{}, errors.Join(errs...)
 	}
@@ -81,6 +93,18 @@ func duration(getenv func(string) string, name string, def time.Duration) (time.
 		return 0, fmt.Errorf("%s must be a positive duration, got %q", name, raw)
 	}
 	return d, nil
+}
+
+func positiveInt(getenv func(string) string, name string, def int) (int, error) {
+	raw := strings.TrimSpace(getenv(name))
+	if raw == "" {
+		return def, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n <= 0 {
+		return 0, fmt.Errorf("%s must be a positive integer, got %q", name, raw)
+	}
+	return n, nil
 }
 
 // cidrs parses a comma-separated CIDR list; empty input yields no entries.

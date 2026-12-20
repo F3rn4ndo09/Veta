@@ -126,33 +126,22 @@ func (a *Authenticator) Login(ctx context.Context, email, pw, ip, ua string) (Lo
 			}
 			outcome = ErrInvalidCredentials
 			if !ok {
-				failures := row.FailedLogins + 1
-				var lockedUntil pgtype.Timestamptz
-				if failures >= maxFailedLogins {
-					lockedUntil = pgtype.Timestamptz{Time: now.Add(lockDuration), Valid: true}
-					failures = 0 // the lock replaces the counter; it starts afresh afterwards
-				}
-				if err := q.SetLoginFailures(ctx, dbq.SetLoginFailuresParams{ID: row.ID, FailedLogins: failures, LockedUntil: lockedUntil}); err != nil {
-					return fmt.Errorf("auth: set failures: %w", err)
-				}
 				if err := audit.Record(actx, tx, audit.Entry{
 					Action: "auth.login_failed", Entity: "user", EntityID: id, After: map[string]any{"reason": reason},
 				}); err != nil {
 					return err
 				}
-				if lockedUntil.Valid {
-					return audit.Record(actx, tx, audit.Entry{
-						Action: "auth.locked", Entity: "user", EntityID: id, After: map[string]any{"locked_until": lockedUntil.Time},
-					})
-				}
-				return nil
+				return countFailure(actx, tx, q, row.ID, row.FailedLogins, now, "")
 			}
 			return audit.Record(actx, tx, audit.Entry{
 				Action: "auth.login_failed", Entity: "user", EntityID: id, After: map[string]any{"reason": reason},
 			})
 		}
 
-		if row.FailedLogins != 0 || row.LockedUntil.Valid {
+		// With 2FA enrolled the counter is shared with second-factor failures,
+		// so a correct password alone must not reset it (otherwise alternating
+		// logins and bad codes would never lock): only MFA.Verify does.
+		if !row.TotpEnabled && (row.FailedLogins != 0 || row.LockedUntil.Valid) {
 			if err := q.ClearLoginFailures(ctx, row.ID); err != nil {
 				return fmt.Errorf("auth: clear failures: %w", err)
 			}
@@ -185,6 +174,33 @@ func (a *Authenticator) Login(ctx context.Context, email, pw, ip, ua string) (Lo
 		return LoginResult{}, err
 	}
 	return LoginResult{Token: token, MFARequired: mfaRequired, User: u}, nil
+}
+
+// countFailure adds one failure to user id's lockout counter, shared by bad
+// passwords and bad second-factor codes. When it reaches maxFailedLogins the
+// account is locked, every session still waiting for its second factor is
+// deleted and auth.locked is audited (with via, when not empty).
+func countFailure(ctx context.Context, tx pgx.Tx, q *dbq.Queries, id uuid.UUID, failed int32, now time.Time, via string) error {
+	failures := failed + 1
+	var lockedUntil pgtype.Timestamptz
+	if failures >= maxFailedLogins {
+		lockedUntil = pgtype.Timestamptz{Time: now.Add(lockDuration), Valid: true}
+		failures = 0 // the lock replaces the counter; it starts afresh afterwards
+	}
+	if err := q.SetLoginFailures(ctx, dbq.SetLoginFailuresParams{ID: id, FailedLogins: failures, LockedUntil: lockedUntil}); err != nil {
+		return fmt.Errorf("auth: set failures: %w", err)
+	}
+	if !lockedUntil.Valid {
+		return nil
+	}
+	if err := q.DeletePendingSessionsForUser(ctx, id); err != nil {
+		return fmt.Errorf("auth: delete pending sessions: %w", err)
+	}
+	after := map[string]any{"locked_until": lockedUntil.Time}
+	if via != "" {
+		after["via"] = via
+	}
+	return audit.Record(ctx, tx, audit.Entry{Action: "auth.locked", Entity: "user", EntityID: id.String(), After: after})
 }
 
 // Logout revokes the session for token and audits it.

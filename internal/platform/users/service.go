@@ -167,6 +167,10 @@ func one(row dbq.User, err error) (User, error) {
 	return fromRow(row), nil
 }
 
+// MaxOffset bounds paging offsets (the handler rejects larger ones, List
+// clamps them) so the int32 query parameter cannot overflow.
+const MaxOffset = 1_000_000
+
 // List returns users matching q (email or name substring), plus the total
 // match count. limit defaults to 50 and is capped at 200.
 func (s *Service) List(ctx context.Context, q string, limit, offset int) ([]User, int, error) {
@@ -174,7 +178,7 @@ func (s *Service) List(ctx context.Context, q string, limit, offset int) ([]User
 		limit = 50
 	}
 	limit = min(limit, 200)
-	offset = max(offset, 0)
+	offset = min(max(offset, 0), MaxOffset)
 	q = strings.TrimSpace(q)
 	qr := dbq.New(s.pool)
 	total, err := qr.CountUsers(ctx, q)
@@ -301,26 +305,33 @@ func (s *Service) AuthorizeTarget(ctx context.Context, caller, target uuid.UUID)
 	return requireAdminForAdminTarget(ctx, dbq.New(s.pool), caller, target)
 }
 
-// SetPassword validates and replaces the user's password, clearing any lockout.
+// SetPassword validates and replaces the user's password, clearing any
+// lockout. Trusted (no privilege check); see ResetPassword.
 func (s *Service) SetPassword(ctx context.Context, id uuid.UUID, pw string) error {
+	return s.ResetPassword(ctx, nil, id, pw)
+}
+
+// ResetPassword replaces id's password without knowing the current one (an
+// administrator's reset, or the CLI with a nil caller) and clears any lockout.
+// With a caller, the target rules of AuthorizeTarget apply and callers cannot
+// reset their own password this way (they must prove the current one through
+// the self-service route). Audited as user.password_reset; the hash is
+// redacted. The caller is expected to end the target's sessions afterwards.
+func (s *Service) ResetPassword(ctx context.Context, caller *uuid.UUID, id uuid.UUID, pw string) error {
+	if caller != nil && *caller == id {
+		return invalid("use «Cambiar contraseña» para su propia cuenta")
+	}
 	cur, err := s.Get(ctx, id)
 	if err != nil {
 		return err
 	}
 	if err := password.ValidatePasswordPolicy(pw, cur.Email); err != nil {
-		return err
+		return invalid(err.Error())
 	}
 	hash, err := password.HashPassword(pw)
 	if err != nil {
 		return err
 	}
-	return s.update(ctx, id, "user.set_password", func(q *dbq.Queries) (dbq.User, error) {
-		return q.SetUserPassword(ctx, dbq.SetUserPasswordParams{ID: id, PasswordHash: hash})
-	})
-}
-
-// update locks the row, applies fn and audits the before/after states.
-func (s *Service) update(ctx context.Context, id uuid.UUID, action string, fn func(*dbq.Queries) (dbq.User, error)) error {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		q := dbq.New(tx)
 		before, err := q.GetUserForUpdate(ctx, id)
@@ -328,12 +339,17 @@ func (s *Service) update(ctx context.Context, id uuid.UUID, action string, fn fu
 			_, err = one(before, err)
 			return err
 		}
-		after, err := fn(q)
+		if caller != nil {
+			if err := requireAdminForAdminTarget(ctx, q, *caller, id); err != nil {
+				return err
+			}
+		}
+		after, err := q.SetUserPassword(ctx, dbq.SetUserPasswordParams{ID: id, PasswordHash: hash})
 		if err != nil {
-			return fmt.Errorf("users: %s: %w", action, err)
+			return fmt.Errorf("users: reset password: %w", err)
 		}
 		return audit.Record(ctx, tx, audit.Entry{
-			Action: action, Entity: "user", EntityID: id.String(), Before: fromRow(before), After: fromRow(after),
+			Action: "user.password_reset", Entity: "user", EntityID: id.String(), Before: fromRow(before), After: fromRow(after),
 		})
 	})
 }

@@ -57,6 +57,9 @@ type MFA struct {
 	sessions *Sessions
 	aead     *crypto.AEAD
 	now      Clock
+	// afterLookup, when set, runs between the session lookup and the
+	// transaction of Verify (tests only).
+	afterLookup func()
 }
 
 // NewMFA returns an MFA service. The TOTP secret is sealed with aead. A nil
@@ -154,7 +157,7 @@ func (m *MFA) ConfirmEnroll(ctx context.Context, userID uuid.UUID, code string) 
 		step, ok := matchStep(string(secret), code, now, nil)
 		if !ok {
 			outcome = ErrInvalidCode
-			return m.recordFailure(ctx, tx, q, row, "auth.mfa_enroll_failed", "bad_code", uuid.Nil)
+			return m.recordFailure(ctx, tx, q, row, "auth.mfa_enroll_failed", "bad_code")
 		}
 		plain := make([]string, recoveryCount)
 		if err := q.DeleteRecoveryCodes(ctx, userID); err != nil {
@@ -205,6 +208,9 @@ func (m *MFA) Verify(ctx context.Context, token, code string) error {
 		return ErrMFANotPending
 	}
 	ctx = actorFor(ctx, sess.UserID)
+	if m.afterLookup != nil {
+		m.afterLookup()
+	}
 	var outcome error
 	err = db.InTx(ctx, m.pool, func(tx pgx.Tx) error {
 		q := dbq.New(tx)
@@ -223,6 +229,9 @@ func (m *MFA) Verify(ctx context.Context, token, code string) error {
 		now := m.now()
 		if row.LockedUntil.Valid && now.Before(row.LockedUntil.Time) {
 			outcome = ErrLocked
+			if err := q.DeletePendingSessionsForUser(ctx, row.ID); err != nil {
+				return fmt.Errorf("auth: delete pending sessions: %w", err)
+			}
 			return auditUser(ctx, tx, "auth.mfa_verify_failed", row.ID, map[string]any{"reason": "locked"})
 		}
 		method, ok, err := m.check(ctx, q, row, code, now)
@@ -231,7 +240,7 @@ func (m *MFA) Verify(ctx context.Context, token, code string) error {
 		}
 		if !ok {
 			outcome = ErrInvalidCode
-			return m.recordFailure(ctx, tx, q, row, "auth.mfa_verify_failed", "bad_code", sess.ID)
+			return m.recordFailure(ctx, tx, q, row, "auth.mfa_verify_failed", "bad_code")
 		}
 		if row.FailedLogins != 0 || row.LockedUntil.Valid {
 			if err := q.ClearLoginFailures(ctx, row.ID); err != nil {
@@ -243,8 +252,9 @@ func (m *MFA) Verify(ctx context.Context, token, code string) error {
 			return fmt.Errorf("auth: clear mfa pending: %w", err)
 		}
 		if n == 0 {
-			outcome = ErrSessionInvalid
-			return nil
+			// The session vanished after Lookup: roll back so neither the
+			// recovery code nor the TOTP step is consumed.
+			return errSessionGone
 		}
 		if method == "recovery" {
 			if err := auditUser(ctx, tx, "auth.mfa_recovery_used", row.ID, nil); err != nil {
@@ -253,11 +263,18 @@ func (m *MFA) Verify(ctx context.Context, token, code string) error {
 		}
 		return auditUser(ctx, tx, "auth.mfa_verified", row.ID, map[string]any{"method": method})
 	})
+	if errors.Is(err, errSessionGone) {
+		return ErrSessionInvalid
+	}
 	if err != nil {
 		return err
 	}
 	return outcome
 }
+
+// errSessionGone aborts Verify's transaction when the session disappeared
+// between the lookup and the update.
+var errSessionGone = errors.New("auth: session gone during verify")
 
 // check validates code against the user's TOTP secret (recording the accepted
 // step for replay protection) or recovery codes (marking one used).
@@ -304,32 +321,13 @@ func (m *MFA) check(ctx context.Context, q *dbq.Queries, row dbq.User, code stri
 	return "", false, nil
 }
 
-// recordFailure counts a failed second-factor attempt on the shared lockout
-// counter and audits it. When the lock triggers, the pending session (if any)
-// is deleted so the attacker must start over with the password.
-func (m *MFA) recordFailure(ctx context.Context, tx pgx.Tx, q *dbq.Queries, row dbq.User, action, reason string, sessionID uuid.UUID) error {
-	now := m.now()
-	failures := row.FailedLogins + 1
-	var lockedUntil pgtype.Timestamptz
-	if failures >= maxFailedLogins {
-		lockedUntil = pgTime(now.Add(lockDuration))
-		failures = 0
-	}
-	if err := q.SetLoginFailures(ctx, dbq.SetLoginFailuresParams{ID: row.ID, FailedLogins: failures, LockedUntil: lockedUntil}); err != nil {
-		return fmt.Errorf("auth: set failures: %w", err)
-	}
+// recordFailure audits a failed second-factor attempt and counts it on the
+// shared lockout counter (see countFailure).
+func (m *MFA) recordFailure(ctx context.Context, tx pgx.Tx, q *dbq.Queries, row dbq.User, action, reason string) error {
 	if err := auditUser(ctx, tx, action, row.ID, map[string]any{"reason": reason}); err != nil {
 		return err
 	}
-	if !lockedUntil.Valid {
-		return nil
-	}
-	if sessionID != uuid.Nil {
-		if err := q.DeleteSessionByID(ctx, sessionID); err != nil {
-			return fmt.Errorf("auth: delete locked session: %w", err)
-		}
-	}
-	return auditUser(ctx, tx, "auth.locked", row.ID, map[string]any{"locked_until": lockedUntil.Time, "via": "mfa"})
+	return countFailure(ctx, tx, q, row.ID, row.FailedLogins, m.now(), "mfa")
 }
 
 // Disable turns 2FA off for userID, discarding the secret and recovery codes,

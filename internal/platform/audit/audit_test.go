@@ -239,3 +239,22 @@ func TestHandler_LogsListFailure(t *testing.T) {
 		t.Errorf("log = %q", logged)
 	}
 }
+
+func TestHandler_OffsetBounds(t *testing.T) {
+	pool := testdb.New(t)
+	h := audit.Handler(pool)
+	for q, want := range map[string]int{
+		"offset=1000000": 200, "offset=1000001": 400, "offset=4294967296": 400,
+		"offset=99999999999999999999": 400, "limit=4294967296": 200,
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/audit?"+q, nil))
+		if rec.Code != want {
+			t.Errorf("%s: %d %s", q, rec.Code, rec.Body)
+		}
+	}
+	// List clamps instead of overflowing int32.
+	if _, _, err := audit.List(context.Background(), pool, audit.Filter{Offset: 1 << 40, Limit: 1 << 40}); err != nil {
+		t.Fatal(err)
+	}
+}

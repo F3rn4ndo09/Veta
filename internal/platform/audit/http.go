@@ -43,7 +43,7 @@ func Handler(pool *pgxpool.Pool) http.Handler {
 		for name, dst := range map[string]*int{"limit": &f.Limit, "offset": &f.Offset} {
 			if s := q.Get(name); s != "" {
 				n, err := strconv.Atoi(s)
-				if err != nil || n < 0 {
+				if err != nil || n < 0 || (name == "offset" && n > MaxOffset) {
 					bad(name + " inválido")
 					return
 				}

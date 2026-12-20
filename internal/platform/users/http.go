@@ -65,6 +65,7 @@ func (h *Handler) Register(mux *http.ServeMux, guard func(perm string) func(http
 	// permission means authentication and the MFA gate only.
 	mux.Handle("PATCH /api/v1/users/{id}", guard("")(http.HandlerFunc(h.patch)))
 	mux.Handle("POST /api/v1/users/{id}/roles", guard(PermEditar)(http.HandlerFunc(h.setRoles)))
+	mux.Handle("POST /api/v1/users/{id}/password", guard(PermEditar)(http.HandlerFunc(h.resetPassword)))
 	if h.d.MFA != nil {
 		mux.Handle("POST /api/v1/users/{id}/reset-mfa", guard(PermEditar)(http.HandlerFunc(h.resetMFA)))
 	}
@@ -82,7 +83,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	for name, dst := range map[string]*int{"limit": &limit, "offset": &offset} {
 		if s := q.Get(name); s != "" {
 			n, err := strconv.Atoi(s)
-			if err != nil || n < 0 {
+			if err != nil || n < 0 || (name == "offset" && n > MaxOffset) {
 				httpx.WriteError(w, http.StatusBadRequest, "invalid_request", name+" inválido")
 				return
 			}
@@ -267,6 +268,35 @@ func (h *Handler) resetMFA(w http.ResponseWriter, r *http.Request) {
 	}
 	// Disable audits auth.mfa_disabled with the acting administrator.
 	if h.fail(w, r, h.d.MFA.Disable(r.Context(), id)) {
+		return
+	}
+	if h.fail(w, r, h.d.Sessions.RevokeAllForUser(context.WithoutCancel(r.Context()), id)) {
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) resetPassword(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Password string `json:"password"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if in.Password == "" {
+		httpx.WriteError(w, http.StatusBadRequest, "bad_request", "Solicitud inválida")
+		return
+	}
+	caller, ok := h.d.Caller(r)
+	if !ok {
+		httpx.WriteError(w, http.StatusUnauthorized, "unauthenticated", "No autenticado")
+		return
+	}
+	if h.fail(w, r, h.d.Service.ResetPassword(r.Context(), &caller, id, in.Password)) {
 		return
 	}
 	if h.fail(w, r, h.d.Sessions.RevokeAllForUser(context.WithoutCancel(r.Context()), id)) {

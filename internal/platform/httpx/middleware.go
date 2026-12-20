@@ -15,17 +15,48 @@ type ctxKey struct{}
 
 const requestIDHeader = "X-Request-ID"
 
-// RequestID reads or generates X-Request-ID and stores it in the context.
+// RequestID keeps a client's X-Request-ID only when it is 1-64 characters of
+// [A-Za-z0-9._-] and not the reserved "cli" (the CLI's audit marker, which no
+// HTTP request may forge); otherwise it generates one. The ID is stored in
+// the context and echoed in the response.
 func RequestID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := r.Header.Get(requestIDHeader)
-		if id == "" || len(id) > 128 {
+		if !validRequestID(id) {
 			b := make([]byte, 16)
 			_, _ = rand.Read(b)
 			id = hex.EncodeToString(b)
 		}
 		w.Header().Set(requestIDHeader, id)
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, id)))
+	})
+}
+
+// reservedRequestID marks CLI actions in the audit log.
+const reservedRequestID = "cli"
+
+func validRequestID(id string) bool {
+	if len(id) == 0 || len(id) > 64 || strings.EqualFold(id, reservedRequestID) {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// APIHeaders marks every /api/ response as not sniffable and not cacheable:
+// they carry personal data (users, terceros) and must not linger in caches.
+func APIHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.Header().Set("Cache-Control", "no-store")
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 

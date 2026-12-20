@@ -118,6 +118,9 @@ type Filter struct {
 const (
 	defaultLimit = 50
 	maxLimit     = 200
+	// MaxOffset bounds paging offsets; the handler rejects larger ones and
+	// List clamps them, so the int32 query parameter cannot overflow.
+	MaxOffset = 1_000_000
 )
 
 // List returns the matching events, newest first, and the total match count.
@@ -126,7 +129,7 @@ func List(ctx context.Context, pool *pgxpool.Pool, f Filter) ([]Event, int, erro
 		f.Limit = defaultLimit
 	}
 	f.Limit = min(f.Limit, maxLimit)
-	f.Offset = max(f.Offset, 0)
+	f.Offset = min(max(f.Offset, 0), MaxOffset)
 
 	text := func(s string) pgtype.Text { return pgtype.Text{String: s, Valid: s != ""} }
 	ts := func(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: !t.IsZero()} }

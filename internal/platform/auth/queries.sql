@@ -67,3 +67,6 @@ UPDATE sessions SET mfa_pending = false WHERE id = $1 AND mfa_pending;
 
 -- name: DeletePendingSessionsForUser :exec
 DELETE FROM sessions WHERE user_id = $1 AND mfa_pending;
+
+-- name: DeleteOtherSessionsForUser :exec
+DELETE FROM sessions WHERE user_id = $1 AND id <> $2;

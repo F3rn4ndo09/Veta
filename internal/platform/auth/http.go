@@ -26,13 +26,14 @@ const (
 )
 
 const (
-	msgInvalid   = "Correo o contraseña incorrectos"
-	msgLocked    = "Cuenta bloqueada temporalmente. Intente más tarde."
-	msgInternal  = "Error interno. Intente de nuevo."
-	msgBadReq    = "Solicitud inválida"
-	msgNoAuth    = "No autenticado"
-	msgCSRF      = "Origen no permitido"
-	msgMFAEnroll = "Debe activar la verificación en dos pasos para continuar"
+	msgInvalid    = "Correo o contraseña incorrectos"
+	msgLocked     = "Cuenta bloqueada temporalmente. Intente más tarde."
+	msgInternal   = "Error interno. Intente de nuevo."
+	msgBadReq     = "Solicitud inválida"
+	msgNoAuth     = "No autenticado"
+	msgCSRF       = "Origen no permitido"
+	msgMFAEnroll  = "Debe activar la verificación en dos pasos para continuar"
+	msgBadCurrent = "La contraseña actual es incorrecta"
 )
 
 type ctxKey int
@@ -193,6 +194,57 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/auth/login", h.login)
 	mux.Handle("POST "+logoutPath, protect(h.logout))
 	mux.Handle("GET /api/v1/auth/me", protect(h.me))
+	mux.Handle("POST "+PasswordPath, protect(h.changePassword))
+}
+
+// PasswordPath is the self-service password change route.
+const PasswordPath = "/api/v1/auth/password"
+
+// RateLimited reports whether r is one of the credential-guessing surfaces
+// that the per-IP limiter must cover: login, every second-factor route and
+// the password change.
+func RateLimited(r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		return false
+	}
+	p := r.URL.Path
+	return p == "/api/v1/auth/login" || strings.HasPrefix(p, mfaPrefix) || p == PasswordPath
+}
+
+func (h *Handler) changePassword(w http.ResponseWriter, r *http.Request) {
+	u, uok := CurrentUser(r.Context())
+	sess, sok := CurrentSession(r.Context())
+	if !uok || !sok {
+		unauthorized(w)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxLoginBody)
+	var in struct {
+		Current string `json:"current_password"`
+		New     string `json:"new_password"`
+	}
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil || dec.More() || in.Current == "" || in.New == "" {
+		httpx.WriteError(w, http.StatusBadRequest, "bad_request", msgBadReq)
+		return
+	}
+	err := h.auth.ChangePassword(r.Context(), u.ID, sess.ID, in.Current, in.New)
+	var pe PolicyError
+	switch {
+	case err == nil:
+		w.WriteHeader(http.StatusNoContent)
+	case errors.As(err, &pe):
+		httpx.WriteError(w, http.StatusBadRequest, "invalid_request", pe.Msg)
+	case errors.Is(err, ErrInvalidCredentials):
+		httpx.WriteError(w, http.StatusBadRequest, "invalid_current_password", msgBadCurrent)
+	case errors.Is(err, ErrLocked):
+		httpx.WriteError(w, http.StatusTooManyRequests, "account_locked", msgLocked)
+	case errors.Is(err, users.ErrNotFound):
+		unauthorized(w)
+	default:
+		internalError(w, r, err)
+	}
 }
 
 type userDTO struct {

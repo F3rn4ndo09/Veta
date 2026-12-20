@@ -34,6 +34,20 @@ func (q *Queries) ClearSessionMFAPending(ctx context.Context, id uuid.UUID) (int
 	return result.RowsAffected(), nil
 }
 
+const deleteOtherSessionsForUser = `-- name: DeleteOtherSessionsForUser :exec
+DELETE FROM sessions WHERE user_id = $1 AND id <> $2
+`
+
+type DeleteOtherSessionsForUserParams struct {
+	UserID uuid.UUID
+	ID     uuid.UUID
+}
+
+func (q *Queries) DeleteOtherSessionsForUser(ctx context.Context, arg DeleteOtherSessionsForUserParams) error {
+	_, err := q.db.Exec(ctx, deleteOtherSessionsForUser, arg.UserID, arg.ID)
+	return err
+}
+
 const deletePendingSessionsForUser = `-- name: DeletePendingSessionsForUser :exec
 DELETE FROM sessions WHERE user_id = $1 AND mfa_pending
 `

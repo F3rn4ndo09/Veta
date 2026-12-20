@@ -9,10 +9,12 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/f3rn4ndo09/veta/internal/core/sedes"
@@ -78,8 +80,46 @@ func buildMux(cfg config.Config, pool *pgxpool.Pool) http.Handler {
 	// The SPA catches every path no route above claims; unknown /api/ paths
 	// get a JSON 404 from it, never index.html.
 	mux.Handle("/", web.Handler())
-	// Origin check for every state-changing route, present and future.
-	return auth.CSRFGuard(cfg.BaseURL)(mux)
+	// Per-IP limiter on the credential-guessing routes, the origin check for
+	// every state-changing route, and no-sniff/no-store on every API response.
+	limiter := httpx.NewRateLimiter(orDefault(cfg.LoginRatePerMin, 10), orDefault(cfg.LoginRateBurst, 10), maxLimitedIPs, cfg.TrustedProxies, nil)
+	limiter.OnReject = auditRateLimited(pool)
+	return httpx.APIHeaders(auth.CSRFGuard(cfg.BaseURL)(limiter.Limit(auth.RateLimited)(mux)))
+}
+
+// maxLimitedIPs bounds the limiter's memory (a few hundred bytes per IP).
+const maxLimitedIPs = 10_000
+
+func orDefault(v, def int) int {
+	if v <= 0 {
+		return def
+	}
+	return v
+}
+
+// auditRateLimited records the first rejection of each throttling episode of
+// an IP (the limiter reports no more), so a flood cannot fill the audit log.
+func auditRateLimited(pool *pgxpool.Pool) func(r *http.Request, ip string) {
+	return func(r *http.Request, ip string) {
+		ctx := audit.WithActor(context.WithoutCancel(r.Context()), audit.Actor{
+			IP: ip, UserAgent: truncateUA(r.UserAgent()), RequestID: httpx.RequestIDFrom(r.Context()),
+		})
+		err := db.InTx(ctx, pool, func(tx pgx.Tx) error {
+			return audit.Record(ctx, tx, audit.Entry{
+				Action: "auth.rate_limited", Entity: "ip", EntityID: ip, After: map[string]any{"path": r.URL.Path},
+			})
+		})
+		if err != nil {
+			slog.Error("audit rate limit failed", "err", err, "ip", ip)
+		}
+	}
+}
+
+func truncateUA(s string) string {
+	if len(s) <= 512 {
+		return s
+	}
+	return strings.ToValidUTF8(s[:512], "")
 }
 
 func runServe(args []string) int {

@@ -138,7 +138,7 @@ func TestGetListSetActiveSetPassword(t *testing.T) {
 			t.Errorf("hash leaked in audit: %+v", e)
 		}
 	}
-	for _, want := range []string{"user.create", "user.set_active", "user.set_password"} {
+	for _, want := range []string{"user.create", "user.set_active", "user.password_reset"} {
 		if !actions[want] {
 			t.Errorf("missing audit action %s (have %v)", want, actions)
 		}

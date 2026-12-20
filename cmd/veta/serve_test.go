@@ -353,3 +353,51 @@ func TestBuildMux_MeReportsMFAEnrollmentRequired(t *testing.T) {
 		t.Fatal("asesor (2FA optional): mfa_enrollment_required = true")
 	}
 }
+
+func TestBuildMux_LoginRateLimited(t *testing.T) {
+	pool := testdb.New(t)
+	h := buildMux(config.Config{BaseURL: "https://veta.test", LoginRatePerMin: 2, LoginRateBurst: 2}, pool)
+	post := func(path string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", path, strings.NewReader(`{"email":"nadie@x.co","password":"x"}`))
+		r.Header.Set("Origin", "https://veta.test")
+		r.RemoteAddr = "192.0.2.50:4000"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec
+	}
+	for i := 0; i < 2; i++ {
+		if rec := post("/api/v1/auth/login"); rec.Code != 401 {
+			t.Fatalf("attempt %d: %d %s", i, rec.Code, rec.Body)
+		}
+	}
+	for _, path := range []string{"/api/v1/auth/login", "/api/v1/auth/mfa/verify", "/api/v1/auth/login"} {
+		rec := post(path)
+		if rec.Code != 429 || !strings.Contains(rec.Body.String(), `"rate_limited"`) || rec.Header().Get("Retry-After") == "" {
+			t.Fatalf("%s over the limit: %d %q %s", path, rec.Code, rec.Header().Get("Retry-After"), rec.Body)
+		}
+	}
+	var n int
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE action='auth.rate_limited' AND entity_id='192.0.2.50'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("rate-limit audits = %d (%v), want 1", n, err)
+	}
+	// Other routes are not limited.
+	rec := httptest.NewRecorder()
+	r := httptest.NewRequest("GET", "/api/v1/auth/me", nil)
+	r.RemoteAddr = "192.0.2.50:4000"
+	h.ServeHTTP(rec, r)
+	if rec.Code != 401 {
+		t.Fatalf("me: %d", rec.Code)
+	}
+}
+
+func TestBuildMux_APIResponsesNotCachedOrSniffed(t *testing.T) {
+	pool := testdb.New(t)
+	h := buildMux(config.Config{BaseURL: "https://veta.test"}, pool)
+	for _, path := range []string{"/api/v1/auth/me", "/api/v1/no-existe"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		if rec.Header().Get("X-Content-Type-Options") != "nosniff" || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("%s: %d %v", path, rec.Code, rec.Header())
+		}
+	}
+}

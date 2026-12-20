@@ -49,6 +49,17 @@ func TestLoad_Defaults(t *testing.T) {
 	if cfg.Env != "dev" {
 		t.Errorf("Env = %q", cfg.Env)
 	}
+	if cfg.LoginRatePerMin != 10 || cfg.LoginRateBurst != 10 {
+		t.Errorf("login rate = %d/min burst %d", cfg.LoginRatePerMin, cfg.LoginRateBurst)
+	}
+}
+
+func TestLoad_LoginRate(t *testing.T) {
+	cfg, err := Load(env(map[string]string{"VETA_DATABASE_URL": "postgres://x", "VETA_ENCRYPTION_KEY": key(32),
+		"VETA_LOGIN_RATE_PER_MIN": "20", "VETA_LOGIN_RATE_BURST": "5"}))
+	if err != nil || cfg.LoginRatePerMin != 20 || cfg.LoginRateBurst != 5 {
+		t.Fatalf("%+v %v", cfg, err)
+	}
 }
 
 func TestLoad_InvalidValues(t *testing.T) {
@@ -57,6 +68,8 @@ func TestLoad_InvalidValues(t *testing.T) {
 		"bad env":      {"VETA_ENV": "staging"},
 		"bad idle":     {"VETA_SESSION_IDLE": "soon"},
 		"bad absolute": {"VETA_SESSION_ABSOLUTE": "-1h"},
+		"bad rate":     {"VETA_LOGIN_RATE_PER_MIN": "0"},
+		"bad burst":    {"VETA_LOGIN_RATE_BURST": "diez"},
 	} {
 		m := map[string]string{}
 		for k, v := range base {

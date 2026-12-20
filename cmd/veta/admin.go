@@ -9,30 +9,47 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/term"
 
 	"github.com/f3rn4ndo09/veta/internal/platform/audit"
+	"github.com/f3rn4ndo09/veta/internal/platform/auth"
 	"github.com/f3rn4ndo09/veta/internal/platform/db"
 	"github.com/f3rn4ndo09/veta/internal/platform/users"
 )
 
-const adminUsage = "usage: veta admin create-user --email E --name N --role admin_sistema"
+const adminUsage = `usage:
+  veta admin create-user --email E --name N --role admin_sistema
+  veta admin reset-password --email E   (new password from the terminal or stdin)
+  veta admin reset-mfa --email E`
+
+// cliActor is the audit actor of every CLI action. Only the CLI can produce
+// it: the HTTP layer refuses "cli" as a client request ID.
+var cliActor = audit.Actor{UserAgent: "cli", RequestID: "cli"}
 
 func runAdmin(args []string) int {
-	if len(args) == 0 || args[0] != "create-user" {
+	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, adminUsage)
 		return 2
 	}
-	fs := flag.NewFlagSet("admin create-user", flag.ContinueOnError)
+	fs := flag.NewFlagSet("admin "+args[0], flag.ContinueOnError)
 	email := fs.String("email", "", "user email")
-	name := fs.String("name", "", "full name")
-	role := fs.String("role", "admin_sistema", "role key")
+	var name, role *string
+	switch args[0] {
+	case "create-user":
+		name = fs.String("name", "", "full name")
+		role = fs.String("role", "admin_sistema", "role key")
+	case "reset-password", "reset-mfa":
+	default:
+		fmt.Fprintln(os.Stderr, adminUsage)
+		return 2
+	}
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
-	if *email == "" || *name == "" {
+	if *email == "" || (name != nil && *name == "") {
 		fmt.Fprintln(os.Stderr, adminUsage)
 		return 2
 	}
@@ -48,7 +65,78 @@ func runAdmin(args []string) int {
 		return 1
 	}
 	defer pool.Close()
+	switch args[0] {
+	case "reset-password":
+		return adminResetPassword(ctx, pool, *email, os.Stdin, os.Stdout, os.Stderr)
+	case "reset-mfa":
+		return adminResetMFA(ctx, pool, *email, os.Stdout, os.Stderr)
+	}
 	return adminCreateUser(ctx, pool, *email, *name, *role, os.Stdin, os.Stdout, os.Stderr)
+}
+
+// adminResetPassword sets a new password for email (read like create-user),
+// clears its lockout and ends all its sessions. Audited with the CLI actor.
+// It is the recovery path when no administrator can sign in.
+func adminResetPassword(ctx context.Context, pool *pgxpool.Pool, email string, stdin io.Reader, stdout, stderr io.Writer) int {
+	us := users.NewService(pool)
+	u, err := us.GetByEmail(ctx, email)
+	if err != nil {
+		return userLookupFailed(stderr, email, err)
+	}
+	pw, err := readPassword(stdin, stderr)
+	if err != nil {
+		fmt.Fprintln(stderr, "error:", err)
+		return 1
+	}
+	ctx = audit.WithActor(ctx, cliActor)
+	if err := us.ResetPassword(ctx, nil, u.ID, pw); err != nil {
+		fmt.Fprintln(stderr, "error:", err)
+		return 1
+	}
+	if err := cliSessions(pool).RevokeAllForUser(ctx, u.ID); err != nil {
+		fmt.Fprintln(stderr, "error: contraseña cambiada, pero no se pudieron cerrar las sesiones:", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "contraseña restablecida: %s; sesiones cerradas\n", u.Email)
+	return 0
+}
+
+// adminResetMFA turns 2FA off for email and ends all its sessions, so the
+// user enrols again at the next login. Audited with the CLI actor.
+func adminResetMFA(ctx context.Context, pool *pgxpool.Pool, email string, stdout, stderr io.Writer) int {
+	us := users.NewService(pool)
+	u, err := us.GetByEmail(ctx, email)
+	if err != nil {
+		return userLookupFailed(stderr, email, err)
+	}
+	ctx = audit.WithActor(ctx, cliActor)
+	sessions := cliSessions(pool)
+	// Disable needs neither the encryption key nor the clock-sensitive TOTP
+	// code paths, so no AEAD is configured here.
+	if err := auth.NewMFA(pool, us, sessions, nil, nil).Disable(ctx, u.ID); err != nil {
+		fmt.Fprintln(stderr, "error:", err)
+		return 1
+	}
+	if err := sessions.RevokeAllForUser(ctx, u.ID); err != nil {
+		fmt.Fprintln(stderr, "error: 2FA desactivada, pero no se pudieron cerrar las sesiones:", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "verificación en dos pasos desactivada: %s; sesiones cerradas\n", u.Email)
+	return 0
+}
+
+// cliSessions is only used to revoke sessions; the lifetimes do not matter.
+func cliSessions(pool *pgxpool.Pool) *auth.Sessions {
+	return auth.NewSessions(pool, time.Minute, time.Minute, nil)
+}
+
+func userLookupFailed(stderr io.Writer, email string, err error) int {
+	if errors.Is(err, users.ErrNotFound) {
+		fmt.Fprintf(stderr, "error: no existe un usuario con el correo %s\n", users.NormalizeEmail(email))
+	} else {
+		fmt.Fprintln(stderr, "error:", err)
+	}
+	return 1
 }
 
 // adminCreateUser reads the password (without echo from a terminal, as one
@@ -60,7 +148,7 @@ func adminCreateUser(ctx context.Context, pool *pgxpool.Pool, email, name, role 
 		fmt.Fprintln(stderr, "error:", err)
 		return 1
 	}
-	ctx = audit.WithActor(ctx, audit.Actor{UserAgent: "cli", RequestID: "cli"})
+	ctx = audit.WithActor(ctx, cliActor)
 	u, err := users.NewService(pool).Create(ctx, users.CreateInput{
 		Email: email, FullName: name, Password: pw, RoleKeys: []string{role},
 	})
