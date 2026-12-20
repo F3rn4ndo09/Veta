@@ -68,6 +68,22 @@ func (q *Queries) GetCategory(ctx context.Context, id uuid.UUID) (Category, erro
 	return i, err
 }
 
+const getPriceList = `-- name: GetPriceList :one
+SELECT id, code, name, includes_tax FROM price_lists WHERE code = $1
+`
+
+func (q *Queries) GetPriceList(ctx context.Context, code string) (PriceList, error) {
+	row := q.db.QueryRow(ctx, getPriceList, code)
+	var i PriceList
+	err := row.Scan(
+		&i.ID,
+		&i.Code,
+		&i.Name,
+		&i.IncludesTax,
+	)
+	return i, err
+}
+
 const getProduct = `-- name: GetProduct :one
 SELECT p.id, p.category_id, p.name, p.slug, p.description, p.item_type, p.unit, p.lead_time_days, p.tax_rate, p.materials, p.dimensions, p.spaces, p.collections, p.published, p.active, p.shopify_id, p.sku_seq, p.created_at, p.updated_at, c.code AS category_code
 FROM products p JOIN categories c ON c.id = p.category_id
@@ -175,6 +191,30 @@ func (q *Queries) InsertCategory(ctx context.Context, arg InsertCategoryParams) 
 		&i.LastSkuSeq,
 	)
 	return i, err
+}
+
+const insertPrice = `-- name: InsertPrice :exec
+INSERT INTO variant_prices (variant_id, price_list_id, price, valid_from, created_by)
+VALUES ($1, $2, $3, $4, $5)
+`
+
+type InsertPriceParams struct {
+	VariantID   uuid.UUID
+	PriceListID uuid.UUID
+	Price       pgtype.Numeric
+	ValidFrom   pgtype.Date
+	CreatedBy   *uuid.UUID
+}
+
+func (q *Queries) InsertPrice(ctx context.Context, arg InsertPriceParams) error {
+	_, err := q.db.Exec(ctx, insertPrice,
+		arg.VariantID,
+		arg.PriceListID,
+		arg.Price,
+		arg.ValidFrom,
+		arg.CreatedBy,
+	)
+	return err
 }
 
 const insertProduct = `-- name: InsertProduct :one
@@ -417,6 +457,32 @@ func (q *Queries) NextSkuSeq(ctx context.Context, id uuid.UUID) (int32, error) {
 	var last_sku_seq int32
 	err := row.Scan(&last_sku_seq)
 	return last_sku_seq, err
+}
+
+const priceOn = `-- name: PriceOn :one
+SELECT price, valid_from FROM variant_prices
+WHERE variant_id = $1 AND price_list_id = $2 AND valid_from <= $3::date
+ORDER BY valid_from DESC
+LIMIT 1
+`
+
+type PriceOnParams struct {
+	VariantID   uuid.UUID
+	PriceListID uuid.UUID
+	On          pgtype.Date
+}
+
+type PriceOnRow struct {
+	Price     pgtype.Numeric
+	ValidFrom pgtype.Date
+}
+
+// The price in force on a civil date: the row with the latest valid_from.
+func (q *Queries) PriceOn(ctx context.Context, arg PriceOnParams) (PriceOnRow, error) {
+	row := q.db.QueryRow(ctx, priceOn, arg.VariantID, arg.PriceListID, arg.On)
+	var i PriceOnRow
+	err := row.Scan(&i.Price, &i.ValidFrom)
+	return i, err
 }
 
 const searchProducts = `-- name: SearchProducts :many

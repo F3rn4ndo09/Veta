@@ -100,3 +100,17 @@ WHERE (sqlc.narg('category_id')::uuid IS NULL OR p.category_id = sqlc.narg('cate
        OR p.name ILIKE sqlc.arg('name_pattern')::text
        OR (sqlc.arg('slug_pattern')::text <> '' AND p.slug LIKE sqlc.arg('slug_pattern')::text)
        OR EXISTS (SELECT 1 FROM variants v WHERE v.product_id = p.id AND v.sku LIKE sqlc.arg('sku_pattern')::text));
+
+-- name: GetPriceList :one
+SELECT * FROM price_lists WHERE code = $1;
+
+-- name: InsertPrice :exec
+INSERT INTO variant_prices (variant_id, price_list_id, price, valid_from, created_by)
+VALUES ($1, $2, $3, $4, $5);
+
+-- name: PriceOn :one
+-- The price in force on a civil date: the row with the latest valid_from.
+SELECT price, valid_from FROM variant_prices
+WHERE variant_id = $1 AND price_list_id = $2 AND valid_from <= sqlc.arg('on')::date
+ORDER BY valid_from DESC
+LIMIT 1;
