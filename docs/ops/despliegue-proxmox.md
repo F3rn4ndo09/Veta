@@ -404,9 +404,19 @@ No hace falta abrir UDP 41641 de entrada.
      `VETA_BIND_IP_LAN` vacío, el acceso es **solo por Tailscale** y 443 se
      publica en `127.0.0.1` en lugar de la LAN.
    - `VETA_EDGE_SUBNET` y `VETA_CADDY_IP` solo cambian si `172.30.250.0/28`
-     choca con alguna red de Supellex. `VETA_TRUSTED_PROXIES` se arma con
-     `VETA_CADDY_IP`: Veta toma la IP del cliente desde `X-Forwarded-For`
-     solo si la petición viene de Caddy.
+     choca con alguna red de Supellex. Son la subred de la red interna
+     `proxy` (solo Caddy y Veta) y la IP fija de Caddy en ella.
+     `VETA_TRUSTED_PROXIES` se arma con `VETA_CADDY_IP`: Veta toma la IP del
+     cliente desde `X-Forwarded-For` solo si la petición viene de Caddy.
+     Veta (y `migrate`) solo están en redes internas (`backend` con la base
+     de datos, `proxy` con Caddy): no tienen salida a internet. Solo Caddy
+     está además en `edge`, la red que publica el puerto 443.
+   - `VETA_LOGIN_RATE_PER_MIN` y `VETA_LOGIN_RATE_BURST` (por defecto 10 y
+     10): cuántas peticiones por minuto puede hacer cada IP a inicio de
+     sesión, verificación en dos pasos y cambio de contraseña. Al pasarse,
+     Veta responde 429 («Demasiados intentos») y registra en la bitácora
+     `auth.rate_limited`, una vez por episodio. El contador vive en memoria
+     y se pierde al reiniciar el contenedor.
 
    Verificación (las dos líneas deben dar el resultado indicado):
 
@@ -483,6 +493,34 @@ Después:
    quitar `admin_sistema` al último administrador activo.
 3. Cree un segundo administrador (con 2FA) para no depender de una sola
    persona.
+
+### 6.1 Contraseñas y recuperación de acceso
+
+- Cada usuario cambia su contraseña en *Cambiar contraseña* (enlace junto a
+  su avatar, arriba a la derecha). Debe escribir la actual; al cambiarla se
+  cierran sus demás sesiones.
+- Un administrador (o quien tenga `sistema.usuarios.editar` y cubra los
+  permisos del usuario) la restablece en *Usuarios → Gestionar →
+  Restablecer contraseña*. Se cierran todas las sesiones del usuario y se
+  quita el bloqueo por intentos fallidos. Solo `admin_sistema` puede
+  restablecer la de otro administrador. Entregue la contraseña nueva por un
+  canal seguro y pida al usuario cambiarla al entrar.
+- **Si ningún administrador puede entrar** (olvidó la contraseña o perdió el
+  teléfono y los códigos de recuperación), use la consola de la VM:
+
+  ```
+  $ cd /opt/veta/deploy
+  $ sudo docker compose run --rm veta admin reset-password --email <correo>@supellex.co
+  $ sudo docker compose run --rm veta admin reset-mfa --email <correo>@supellex.co
+  ```
+
+  `reset-password` pide la contraseña nueva dos veces sin mostrarla (o la
+  lee de la entrada estándar, una línea), quita el bloqueo y cierra todas
+  las sesiones del usuario. `reset-mfa` desactiva su 2FA y cierra sus
+  sesiones; en el siguiente ingreso Veta le pide activarla de nuevo. Ambos
+  quedan en la bitácora con el actor **CLI** (`user.password_reset`,
+  `auth.mfa_disabled`). Solo quien tiene acceso de administrador a la VM
+  puede usarlos: trate ese acceso como el de un `admin_sistema`.
 
 ## 7. Respaldos dentro de la VM: pgBackRest
 
@@ -561,8 +599,9 @@ retención más un completo (`df -h` en la VM y `pgbackrest info`).
 
 `backup-check.sh` falla en estos casos:
 - falla `pgbackrest check`;
-- el último respaldo terminado tiene más de 36 h
-  (`VETA_BACKUP_MAX_AGE_HOURS`);
+- el último respaldo terminado tiene más de 36 h. El límite se cambia con
+  `VETA_BACKUP_MAX_AGE_HOURS` en `deploy/.env` (o en el entorno, que tiene
+  prioridad);
 - el archivado de WAL está fallando ahora mismo
   (`last_failed_time > last_archived_time` en `pg_stat_archiver`);
 - `failed_count` creció desde el chequeo anterior.

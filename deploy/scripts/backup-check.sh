@@ -4,7 +4,7 @@
 # veta-alert@ through OnFailure=) when:
 #   - `pgbackrest check` fails (archiving or repository broken);
 #   - the newest successful backup is older than VETA_BACKUP_MAX_AGE_HOURS
-#     (default 36);
+#     (environment, else deploy/.env, else 36);
 #   - WAL archiving is failing now (last_failed_time after
 #     last_archived_time in pg_stat_archiver) or failed_count grew since the
 #     previous run (state in deploy/.backup-check-state).
@@ -13,7 +13,9 @@ set -euo pipefail
 # shellcheck source=deploy/scripts/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-max_age_h=${VETA_BACKUP_MAX_AGE_HOURS:-36}
+# The environment wins over deploy/.env; then the default.
+max_age_h=${VETA_BACKUP_MAX_AGE_HOURS:-$(env_value VETA_BACKUP_MAX_AGE_HOURS 2>/dev/null || true)}
+max_age_h=${max_age_h:-36}
 [[ "$max_age_h" =~ ^[0-9]+$ ]] || die "VETA_BACKUP_MAX_AGE_HOURS must be a whole number of hours"
 state_file=$STATE_DIR/.backup-check-state
 

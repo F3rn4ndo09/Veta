@@ -153,6 +153,11 @@ curl_caddy -f https://localhost/ | grep -q '<div id="root">' || die "the SPA is 
 # This proves Veta uses the X-Forwarded-For set by Caddy (the recorded IP is
 # not Caddy's). It cannot prove the address is the real client's: from this
 # host, Docker's port publishing presents the bridge gateway as the client.
+log "veta is attached only to internal networks"
+for net in $(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$(compose ps -q veta)"); do
+	[ "$(docker network inspect -f '{{.Internal}}' "$net")" = true ] || die "veta is on the non-internal network $net"
+done
+
 log "client IP behind Caddy"
 code=$(curl_caddy -o /dev/null -w '%{http_code}' -H 'Origin: https://localhost' \
 	-H 'Content-Type: application/json' -d '{"email":"nadie@supellex.co","password":"incorrecta"}' \
@@ -171,6 +176,13 @@ if VETA_BACKUP_MAX_AGE_HOURS=0 "$SCRIPT_DIR/backup-check.sh" 2>"$work/check.err"
 	die "backup-check.sh did not fail on a stale backup"
 fi
 grep -q 'newest backup is' "$work/check.err" || die "backup-check.sh failed for another reason: $(cat "$work/check.err")"
+log "backup-check.sh with a 0 h age limit in .env (expect failure)"
+printf 'VETA_BACKUP_MAX_AGE_HOURS=0\n' >>"$VETA_ENV_FILE"
+if "$SCRIPT_DIR/backup-check.sh" 2>"$work/check.err"; then
+	die "backup-check.sh ignored VETA_BACKUP_MAX_AGE_HOURS from .env"
+fi
+grep -q 'newest backup is' "$work/check.err" || die "backup-check.sh failed for another reason: $(cat "$work/check.err")"
+sed -i '/^VETA_BACKUP_MAX_AGE_HOURS=/d' "$VETA_ENV_FILE"
 
 log "alert.sh to a local webhook"
 cat >"$work/hook.py" <<'PY'

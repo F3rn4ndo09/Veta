@@ -23,7 +23,8 @@
 	encode zstd gzip
 
 	# Caddy replaces any client-supplied X-Forwarded-For with the real peer;
-	# Veta trusts it because the edge network is in VETA_TRUSTED_PROXIES.
+	# Veta trusts it because Caddy's IP on the proxy network is in
+	# VETA_TRUSTED_PROXIES.
 	reverse_proxy veta:8080
 
 	# Security headers (CSP, frame, nosniff, ...) are set by Veta itself;
