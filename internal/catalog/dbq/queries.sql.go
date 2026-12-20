@@ -49,6 +49,74 @@ func (q *Queries) CountProducts(ctx context.Context, arg CountProductsParams) (i
 	return count, err
 }
 
+const deleteImage = `-- name: DeleteImage :exec
+DELETE FROM product_images WHERE id = $1
+`
+
+func (q *Queries) DeleteImage(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteImage, id)
+	return err
+}
+
+const exportVariants = `-- name: ExportVariants :many
+SELECT v.sku, p.name AS product, c.code AS category, p.item_type, p.published,
+       (SELECT vp.price FROM variant_prices vp JOIN price_lists pl ON pl.id = vp.price_list_id
+        WHERE vp.variant_id = v.id AND pl.code = 'PUBLICO' AND vp.valid_from <= $1::date
+        ORDER BY vp.valid_from DESC LIMIT 1)::numeric(18,2) AS price_publico
+FROM variants v
+JOIN products p ON p.id = v.product_id
+JOIN categories c ON c.id = p.category_id
+ORDER BY p.name, p.id, v.position, v.id
+`
+
+type ExportVariantsRow struct {
+	Sku          string
+	Product      string
+	Category     string
+	ItemType     string
+	Published    bool
+	PricePublico pgtype.Numeric
+}
+
+// One row per variant with its PUBLICO price in force on a civil date.
+func (q *Queries) ExportVariants(ctx context.Context, on pgtype.Date) ([]ExportVariantsRow, error) {
+	rows, err := q.db.Query(ctx, exportVariants, on)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExportVariantsRow
+	for rows.Next() {
+		var i ExportVariantsRow
+		if err := rows.Scan(
+			&i.Sku,
+			&i.Product,
+			&i.Category,
+			&i.ItemType,
+			&i.Published,
+			&i.PricePublico,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const fileExists = `-- name: FileExists :one
+SELECT EXISTS (SELECT 1 FROM files WHERE sha256 = $1)
+`
+
+func (q *Queries) FileExists(ctx context.Context, sha256 string) (bool, error) {
+	row := q.db.QueryRow(ctx, fileExists, sha256)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const getCategory = `-- name: GetCategory :one
 SELECT id, code, name, parent_id, position, active, last_sku_seq FROM categories WHERE id = $1
 `
@@ -64,6 +132,24 @@ func (q *Queries) GetCategory(ctx context.Context, id uuid.UUID) (Category, erro
 		&i.Position,
 		&i.Active,
 		&i.LastSkuSeq,
+	)
+	return i, err
+}
+
+const getImage = `-- name: GetImage :one
+SELECT id, product_id, variant_id, file_sha256, position, alt FROM product_images WHERE id = $1
+`
+
+func (q *Queries) GetImage(ctx context.Context, id uuid.UUID) (ProductImage, error) {
+	row := q.db.QueryRow(ctx, getImage, id)
+	var i ProductImage
+	err := row.Scan(
+		&i.ID,
+		&i.ProductID,
+		&i.VariantID,
+		&i.FileSha256,
+		&i.Position,
+		&i.Alt,
 	)
 	return i, err
 }
@@ -189,6 +275,40 @@ func (q *Queries) InsertCategory(ctx context.Context, arg InsertCategoryParams) 
 		&i.Position,
 		&i.Active,
 		&i.LastSkuSeq,
+	)
+	return i, err
+}
+
+const insertImage = `-- name: InsertImage :one
+INSERT INTO product_images (product_id, variant_id, file_sha256, position, alt)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING id, product_id, variant_id, file_sha256, position, alt
+`
+
+type InsertImageParams struct {
+	ProductID  uuid.UUID
+	VariantID  *uuid.UUID
+	FileSha256 string
+	Position   int32
+	Alt        string
+}
+
+func (q *Queries) InsertImage(ctx context.Context, arg InsertImageParams) (ProductImage, error) {
+	row := q.db.QueryRow(ctx, insertImage,
+		arg.ProductID,
+		arg.VariantID,
+		arg.FileSha256,
+		arg.Position,
+		arg.Alt,
+	)
+	var i ProductImage
+	err := row.Scan(
+		&i.ID,
+		&i.ProductID,
+		&i.VariantID,
+		&i.FileSha256,
+		&i.Position,
+		&i.Alt,
 	)
 	return i, err
 }
@@ -336,6 +456,37 @@ func (q *Queries) ListCategories(ctx context.Context, includeInactive bool) ([]C
 	return items, nil
 }
 
+const listImages = `-- name: ListImages :many
+SELECT id, product_id, variant_id, file_sha256, position, alt FROM product_images WHERE product_id = $1 ORDER BY position, id
+`
+
+func (q *Queries) ListImages(ctx context.Context, productID uuid.UUID) ([]ProductImage, error) {
+	rows, err := q.db.Query(ctx, listImages, productID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ProductImage
+	for rows.Next() {
+		var i ProductImage
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProductID,
+			&i.VariantID,
+			&i.FileSha256,
+			&i.Position,
+			&i.Alt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listVariants = `-- name: ListVariants :many
 SELECT id, product_id, sku, attributes, position, active, shopify_id FROM variants WHERE product_id = $1 ORDER BY position, id
 `
@@ -447,6 +598,17 @@ func (q *Queries) MaxVariantPosition(ctx context.Context, productID uuid.UUID) (
 	return column_1, err
 }
 
+const nextImagePosition = `-- name: NextImagePosition :one
+SELECT (COALESCE(max(position), 0) + 1)::integer FROM product_images WHERE product_id = $1
+`
+
+func (q *Queries) NextImagePosition(ctx context.Context, productID uuid.UUID) (int32, error) {
+	row := q.db.QueryRow(ctx, nextImagePosition, productID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const nextSkuSeq = `-- name: NextSkuSeq :one
 UPDATE categories SET last_sku_seq = last_sku_seq + 1 WHERE id = $1 RETURNING last_sku_seq
 `
@@ -483,6 +645,47 @@ func (q *Queries) PriceOn(ctx context.Context, arg PriceOnParams) (PriceOnRow, e
 	var i PriceOnRow
 	err := row.Scan(&i.Price, &i.ValidFrom)
 	return i, err
+}
+
+const productPricesOn = `-- name: ProductPricesOn :many
+SELECT DISTINCT ON (vp.variant_id, pl.code) vp.variant_id, pl.code AS list_code, vp.price
+FROM variant_prices vp
+JOIN price_lists pl ON pl.id = vp.price_list_id
+JOIN variants v ON v.id = vp.variant_id
+WHERE v.product_id = $1 AND vp.valid_from <= $2::date
+ORDER BY vp.variant_id, pl.code, vp.valid_from DESC
+`
+
+type ProductPricesOnParams struct {
+	ProductID uuid.UUID
+	On        pgtype.Date
+}
+
+type ProductPricesOnRow struct {
+	VariantID uuid.UUID
+	ListCode  string
+	Price     pgtype.Numeric
+}
+
+// Price in force of every variant of a product, per list, on a civil date.
+func (q *Queries) ProductPricesOn(ctx context.Context, arg ProductPricesOnParams) ([]ProductPricesOnRow, error) {
+	rows, err := q.db.Query(ctx, productPricesOn, arg.ProductID, arg.On)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ProductPricesOnRow
+	for rows.Next() {
+		var i ProductPricesOnRow
+		if err := rows.Scan(&i.VariantID, &i.ListCode, &i.Price); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const searchProducts = `-- name: SearchProducts :many
@@ -572,6 +775,20 @@ func (q *Queries) SearchProducts(ctx context.Context, arg SearchProductsParams) 
 		return nil, err
 	}
 	return items, nil
+}
+
+const setImagePosition = `-- name: SetImagePosition :exec
+UPDATE product_images SET position = $2 WHERE id = $1
+`
+
+type SetImagePositionParams struct {
+	ID       uuid.UUID
+	Position int32
+}
+
+func (q *Queries) SetImagePosition(ctx context.Context, arg SetImagePositionParams) error {
+	_, err := q.db.Exec(ctx, setImagePosition, arg.ID, arg.Position)
+	return err
 }
 
 const skuExists = `-- name: SkuExists :one

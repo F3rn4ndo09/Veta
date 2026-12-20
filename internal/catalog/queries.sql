@@ -114,3 +114,46 @@ SELECT price, valid_from FROM variant_prices
 WHERE variant_id = $1 AND price_list_id = $2 AND valid_from <= sqlc.arg('on')::date
 ORDER BY valid_from DESC
 LIMIT 1;
+
+-- name: ProductPricesOn :many
+-- Price in force of every variant of a product, per list, on a civil date.
+SELECT DISTINCT ON (vp.variant_id, pl.code) vp.variant_id, pl.code AS list_code, vp.price
+FROM variant_prices vp
+JOIN price_lists pl ON pl.id = vp.price_list_id
+JOIN variants v ON v.id = vp.variant_id
+WHERE v.product_id = $1 AND vp.valid_from <= sqlc.arg('on')::date
+ORDER BY vp.variant_id, pl.code, vp.valid_from DESC;
+
+-- name: ListImages :many
+SELECT * FROM product_images WHERE product_id = $1 ORDER BY position, id;
+
+-- name: FileExists :one
+SELECT EXISTS (SELECT 1 FROM files WHERE sha256 = $1);
+
+-- name: NextImagePosition :one
+SELECT (COALESCE(max(position), 0) + 1)::integer FROM product_images WHERE product_id = $1;
+
+-- name: InsertImage :one
+INSERT INTO product_images (product_id, variant_id, file_sha256, position, alt)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING *;
+
+-- name: SetImagePosition :exec
+UPDATE product_images SET position = $2 WHERE id = $1;
+
+-- name: GetImage :one
+SELECT * FROM product_images WHERE id = $1;
+
+-- name: DeleteImage :exec
+DELETE FROM product_images WHERE id = $1;
+
+-- name: ExportVariants :many
+-- One row per variant with its PUBLICO price in force on a civil date.
+SELECT v.sku, p.name AS product, c.code AS category, p.item_type, p.published,
+       (SELECT vp.price FROM variant_prices vp JOIN price_lists pl ON pl.id = vp.price_list_id
+        WHERE vp.variant_id = v.id AND pl.code = 'PUBLICO' AND vp.valid_from <= sqlc.arg('on')::date
+        ORDER BY vp.valid_from DESC LIMIT 1)::numeric(18,2) AS price_publico
+FROM variants v
+JOIN products p ON p.id = v.product_id
+JOIN categories c ON c.id = p.category_id
+ORDER BY p.name, p.id, v.position, v.id;

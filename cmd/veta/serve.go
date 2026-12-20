@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/f3rn4ndo09/veta/internal/catalog"
 	"github.com/f3rn4ndo09/veta/internal/core/bodegas"
 	"github.com/f3rn4ndo09/veta/internal/core/sedes"
 	"github.com/f3rn4ndo09/veta/internal/core/terceros"
@@ -78,6 +79,17 @@ func buildMux(cfg config.Config, pool *pgxpool.Pool) http.Handler {
 	bodegas.NewHandler(bodegaSvc).Register(mux, guard)
 	fileStore := files.NewStore(pool, cfg.FilesDir)
 	files.NewHandler(fileStore).Register(mux, guard)
+	// can answers permission checks that depend on the request body (global
+	// scope), e.g. publishing a product.
+	can := func(r *http.Request, perm string) (bool, error) {
+		u, ok := auth.CurrentUser(r.Context())
+		if !ok {
+			return false, nil
+		}
+		return authz.Can(r.Context(), u.ID, rbac.Permission(perm), nil)
+	}
+	catalogSvc := catalog.NewService(pool)
+	catalog.NewHandler(catalog.HandlerDeps{Service: catalogSvc, Can: can}).Register(mux, guard)
 	mux.Handle("GET /api/v1/audit", guard(string(rbac.AuditoriaVer))(audit.Handler(pool)))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

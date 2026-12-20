@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/f3rn4ndo09/veta/internal/catalog"
 	"github.com/f3rn4ndo09/veta/internal/core/bodegas"
 	"github.com/f3rn4ndo09/veta/internal/core/sedes"
 	"github.com/f3rn4ndo09/veta/internal/core/terceros"
@@ -57,6 +58,27 @@ func TestBuildMux_BodegasRouteProtected(t *testing.T) {
 	pool := testdb.New(t)
 	rec := httptest.NewRecorder()
 	buildMux(config.Config{BaseURL: "https://veta.test"}, pool).ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/bodegas", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("got %d, want 401", rec.Code)
+	}
+}
+
+func TestCatalogPermissionKeysMatchCatalog(t *testing.T) {
+	for _, p := range []struct{ got, want string }{
+		{catalog.PermVer, string(rbac.CatalogoVer)}, {catalog.PermCrear, string(rbac.CatalogoCrear)},
+		{catalog.PermEditar, string(rbac.CatalogoEditar)}, {catalog.PermPrecios, string(rbac.CatalogoPrecios)},
+		{catalog.PermPublicar, string(rbac.CatalogoPublicar)}, {catalog.PermCostos, string(rbac.CatalogoCostos)},
+	} {
+		if p.got != p.want || !rbac.Valid(p.got) {
+			t.Errorf("%q vs catalog %q", p.got, p.want)
+		}
+	}
+}
+
+func TestBuildMux_CatalogRouteProtected(t *testing.T) {
+	pool := testdb.New(t)
+	rec := httptest.NewRecorder()
+	buildMux(config.Config{BaseURL: "https://veta.test"}, pool).ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/catalog/products", nil))
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("got %d, want 401", rec.Code)
 	}

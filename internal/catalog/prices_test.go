@@ -89,3 +89,5 @@ func TestCurrentPrice_BogotaMidnight(t *testing.T) {
 	wantPrice(t, svc, v, time.Date(2027, 1, 1, 3, 0, 0, 0, time.UTC), "3190000.00")
 	wantPrice(t, svc, v, time.Date(2027, 1, 1, 5, 0, 0, 0, time.UTC), "3290000.00")
 }
+
+func mustDec(s string) decimal.Decimal { return decimal.RequireFromString(s) }
