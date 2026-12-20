@@ -16,6 +16,7 @@ import (
 	"github.com/f3rn4ndo09/veta/internal/core/terceros"
 	"github.com/f3rn4ndo09/veta/internal/platform/config"
 	"github.com/f3rn4ndo09/veta/internal/platform/db/testdb"
+	"github.com/f3rn4ndo09/veta/internal/platform/files"
 	"github.com/f3rn4ndo09/veta/internal/platform/rbac"
 	"github.com/f3rn4ndo09/veta/internal/platform/users"
 )
@@ -38,6 +39,25 @@ func TestTerceroPermissionKeysMatchCatalog(t *testing.T) {
 		if p.got != p.want || !rbac.Valid(p.got) {
 			t.Errorf("%q vs catalog %q", p.got, p.want)
 		}
+	}
+}
+
+func TestFilePermissionKeysMatchCatalog(t *testing.T) {
+	for _, p := range []struct{ got, want string }{
+		{files.PermVer, string(rbac.CatalogoVer)}, {files.PermEditar, string(rbac.CatalogoEditar)},
+	} {
+		if p.got != p.want || !rbac.Valid(p.got) {
+			t.Errorf("%q vs catalog %q", p.got, p.want)
+		}
+	}
+}
+
+func TestBuildMux_FilesRouteProtected(t *testing.T) {
+	pool := testdb.New(t)
+	rec := httptest.NewRecorder()
+	buildMux(config.Config{BaseURL: "https://veta.test", FilesDir: t.TempDir()}, pool).ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/files/"+strings.Repeat("a", 64), nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("got %d, want 401", rec.Code)
 	}
 }
 

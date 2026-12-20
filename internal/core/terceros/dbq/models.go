@@ -25,6 +25,17 @@ type AuditLog struct {
 	After     []byte
 }
 
+type File struct {
+	Sha256       string
+	ContentType  string
+	Size         int64
+	OriginalName string
+	Width        pgtype.Int4
+	Height       pgtype.Int4
+	CreatedAt    pgtype.Timestamptz
+	CreatedBy    *uuid.UUID
+}
+
 type MfaRecoveryCode struct {
 	ID        uuid.UUID
 	UserID    uuid.UUID

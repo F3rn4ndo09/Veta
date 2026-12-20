@@ -26,6 +26,8 @@ type Config struct {
 	// to login, the second factor and the password change.
 	LoginRatePerMin int
 	LoginRateBurst  int
+	// FilesDir is where content-addressed uploads (product images) live.
+	FilesDir string
 }
 
 // Load reads the configuration through getenv (usually os.Getenv).
@@ -36,6 +38,7 @@ func Load(getenv func(string) string) (Config, error) {
 		ListenAddr:  orDefault(getenv("VETA_LISTEN_ADDR"), ":8080"),
 		BaseURL:     getenv("VETA_BASE_URL"),
 		Env:         orDefault(getenv("VETA_ENV"), "dev"),
+		FilesDir:    orDefault(getenv("VETA_FILES_DIR"), "/var/lib/veta/files"),
 	}
 	if cfg.DatabaseURL == "" {
 		errs = append(errs, errors.New("VETA_DATABASE_URL is required"))

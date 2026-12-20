@@ -28,9 +28,13 @@ COPY cmd/ cmd/
 COPY internal/ internal/
 COPY --from=web /src/internal/web/dist/ internal/web/dist/
 RUN go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/veta ./cmd/veta
+# Mount point of the uploads volume: Docker seeds a new named volume with this
+# directory's ownership, so the nonroot user can write to it.
+RUN mkdir -p /out/files
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/veta /usr/local/bin/veta
+COPY --from=build --chown=65532:65532 /out/files /var/lib/veta/files
 USER nonroot:nonroot
 EXPOSE 8080
 ENV VETA_LISTEN_ADDR=:8080

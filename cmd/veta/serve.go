@@ -24,6 +24,7 @@ import (
 	"github.com/f3rn4ndo09/veta/internal/platform/config"
 	"github.com/f3rn4ndo09/veta/internal/platform/crypto"
 	"github.com/f3rn4ndo09/veta/internal/platform/db"
+	"github.com/f3rn4ndo09/veta/internal/platform/files"
 	"github.com/f3rn4ndo09/veta/internal/platform/httpx"
 	"github.com/f3rn4ndo09/veta/internal/platform/rbac"
 	"github.com/f3rn4ndo09/veta/internal/platform/users"
@@ -72,6 +73,8 @@ func buildMux(cfg config.Config, pool *pgxpool.Pool) http.Handler {
 	rbac.NewHandler(rbac.NewService(pool)).Register(mux, guard)
 	sedes.NewHandler(sedes.NewService(pool)).Register(mux, guard)
 	terceros.NewHandler(terceros.NewService(pool)).Register(mux, guard)
+	fileStore := files.NewStore(pool, cfg.FilesDir)
+	files.NewHandler(fileStore).Register(mux, guard)
 	mux.Handle("GET /api/v1/audit", guard(string(rbac.AuditoriaVer))(audit.Handler(pool)))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
