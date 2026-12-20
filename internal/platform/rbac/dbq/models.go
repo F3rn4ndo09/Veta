@@ -33,6 +33,16 @@ type Bodega struct {
 	Active bool
 }
 
+type Category struct {
+	ID         uuid.UUID
+	Code       string
+	Name       string
+	ParentID   *uuid.UUID
+	Position   int32
+	Active     bool
+	LastSkuSeq int32
+}
+
 type File struct {
 	Sha256       string
 	ContentType  string
@@ -50,6 +60,44 @@ type MfaRecoveryCode struct {
 	CodeHash  string
 	UsedAt    pgtype.Timestamptz
 	CreatedAt pgtype.Timestamptz
+}
+
+type PriceList struct {
+	ID          uuid.UUID
+	Code        string
+	Name        string
+	IncludesTax bool
+}
+
+type Product struct {
+	ID           uuid.UUID
+	CategoryID   uuid.UUID
+	Name         string
+	Slug         string
+	Description  string
+	ItemType     string
+	Unit         string
+	LeadTimeDays pgtype.Int4
+	TaxRate      pgtype.Numeric
+	Materials    string
+	Dimensions   string
+	Spaces       []string
+	Collections  []string
+	Published    bool
+	Active       bool
+	ShopifyID    pgtype.Int8
+	SkuSeq       int32
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}
+
+type ProductImage struct {
+	ID         uuid.UUID
+	ProductID  uuid.UUID
+	VariantID  *uuid.UUID
+	FileSha256 string
+	Position   int32
+	Alt        string
 }
 
 type Role struct {
@@ -136,4 +184,23 @@ type UserRole struct {
 	UserID uuid.UUID
 	RoleID uuid.UUID
 	SedeID *uuid.UUID
+}
+
+type Variant struct {
+	ID         uuid.UUID
+	ProductID  uuid.UUID
+	Sku        string
+	Attributes []byte
+	Position   int32
+	Active     bool
+	ShopifyID  pgtype.Int8
+}
+
+type VariantPrice struct {
+	VariantID   uuid.UUID
+	PriceListID uuid.UUID
+	Price       pgtype.Numeric
+	ValidFrom   pgtype.Date
+	CreatedAt   pgtype.Timestamptz
+	CreatedBy   *uuid.UUID
 }
