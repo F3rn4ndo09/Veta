@@ -121,3 +121,20 @@ sql:
               import: github.com/google/uuid
               type: UUID
               pointer: true
+  - engine: postgresql
+    schema: internal/platform/db/migrations
+    queries: internal/core/bodegas/queries.sql
+    gen:
+      go:
+        package: dbq
+        out: internal/core/bodegas/dbq
+        sql_package: pgx/v5
+        overrides:
+          - db_type: uuid
+            go_type: github.com/google/uuid.UUID
+          - db_type: uuid
+            nullable: true
+            go_type:
+              import: github.com/google/uuid
+              type: UUID
+              pointer: true

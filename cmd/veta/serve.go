@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/f3rn4ndo09/veta/internal/core/bodegas"
 	"github.com/f3rn4ndo09/veta/internal/core/sedes"
 	"github.com/f3rn4ndo09/veta/internal/core/terceros"
 	"github.com/f3rn4ndo09/veta/internal/platform/audit"
@@ -73,6 +74,8 @@ func buildMux(cfg config.Config, pool *pgxpool.Pool) http.Handler {
 	rbac.NewHandler(rbac.NewService(pool)).Register(mux, guard)
 	sedes.NewHandler(sedes.NewService(pool)).Register(mux, guard)
 	terceros.NewHandler(terceros.NewService(pool)).Register(mux, guard)
+	bodegaSvc := bodegas.NewService(pool)
+	bodegas.NewHandler(bodegaSvc).Register(mux, guard)
 	fileStore := files.NewStore(pool, cfg.FilesDir)
 	files.NewHandler(fileStore).Register(mux, guard)
 	mux.Handle("GET /api/v1/audit", guard(string(rbac.AuditoriaVer))(audit.Handler(pool)))

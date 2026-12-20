@@ -25,6 +25,14 @@ type AuditLog struct {
 	After     []byte
 }
 
+type Bodega struct {
+	ID     uuid.UUID
+	Code   string
+	Name   string
+	SedeID uuid.UUID
+	Active bool
+}
+
 type File struct {
 	Sha256       string
 	ContentType  string
