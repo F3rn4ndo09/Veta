@@ -42,6 +42,8 @@ type User struct {
 	ID           uuid.UUID  `json:"id"`
 	Email        string     `json:"email"`
 	FullName     string     `json:"full_name"`
+	Phone        string     `json:"phone"`
+	JobTitle     string     `json:"job_title"`
 	PasswordHash string     `json:"-" audit:"-"`
 	Active       bool       `json:"active"`
 	TOTPSecret   []byte     `json:"-" audit:"-"`
@@ -84,7 +86,7 @@ func (s *Service) Pool() *pgxpool.Pool { return s.pool }
 
 func fromRow(r dbq.User) User {
 	u := User{
-		ID: r.ID, Email: r.Email, FullName: r.FullName, PasswordHash: r.PasswordHash,
+		ID: r.ID, Email: r.Email, FullName: r.FullName, Phone: r.Phone, JobTitle: r.JobTitle, PasswordHash: r.PasswordHash,
 		Active: r.Active, TOTPSecret: r.TotpSecret, TOTPEnabled: r.TotpEnabled,
 		FailedLogins: int(r.FailedLogins), CreatedAt: r.CreatedAt.Time, UpdatedAt: r.UpdatedAt.Time,
 	}
@@ -207,6 +209,8 @@ func (s *Service) SetActive(ctx context.Context, id uuid.UUID, active bool) erro
 type PatchInput struct {
 	Email    *string
 	FullName *string
+	Phone    *string
+	JobTitle *string
 	Active   *bool
 }
 
@@ -225,8 +229,21 @@ func (s *Service) Patch(ctx context.Context, caller *uuid.UUID, id uuid.UUID, in
 	}
 	if in.FullName != nil {
 		name = strings.TrimSpace(*in.FullName)
-		if name == "" {
-			return User{}, false, invalid("el nombre es obligatorio")
+		if name == "" || len([]rune(name)) > 150 {
+			return User{}, false, invalid("el nombre es obligatorio (máximo 150 caracteres)")
+		}
+	}
+	var phone, jobTitle string
+	if in.Phone != nil {
+		phone = strings.TrimSpace(*in.Phone)
+		if len(phone) > 30 {
+			return User{}, false, invalid("celular demasiado largo")
+		}
+	}
+	if in.JobTitle != nil {
+		jobTitle = strings.TrimSpace(*in.JobTitle)
+		if len([]rune(jobTitle)) > 100 {
+			return User{}, false, invalid("cargo demasiado largo (máximo 100 caracteres)")
 		}
 	}
 	var out User
@@ -254,15 +271,21 @@ func (s *Service) Patch(ctx context.Context, caller *uuid.UUID, id uuid.UUID, in
 			return fmt.Errorf("users: admin check: %w", err)
 		}
 		cur := before
-		if in.Email != nil || in.FullName != nil {
-			e, n := cur.Email, cur.FullName
+		if in.Email != nil || in.FullName != nil || in.Phone != nil || in.JobTitle != nil {
+			e, n, ph, jt := cur.Email, cur.FullName, cur.Phone, cur.JobTitle
 			if in.Email != nil {
 				e = email
 			}
 			if in.FullName != nil {
 				n = name
 			}
-			after, err := q.UpdateUserProfile(ctx, dbq.UpdateUserProfileParams{ID: id, Email: e, FullName: n})
+			if in.Phone != nil {
+				ph = phone
+			}
+			if in.JobTitle != nil {
+				jt = jobTitle
+			}
+			after, err := q.UpdateUserProfile(ctx, dbq.UpdateUserProfileParams{ID: id, Email: e, FullName: n, Phone: ph, JobTitle: jt})
 			if err != nil {
 				var pgErr *pgconn.PgError
 				if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "users_email_key" {

@@ -70,3 +70,14 @@ DELETE FROM sessions WHERE user_id = $1 AND mfa_pending;
 
 -- name: DeleteOtherSessionsForUser :exec
 DELETE FROM sessions WHERE user_id = $1 AND id <> $2;
+
+-- name: ListSessionsForUser :many
+SELECT id, created_at, last_seen_at, expires_at, ip, user_agent FROM sessions
+WHERE user_id = $1 AND NOT mfa_pending AND expires_at > $2
+ORDER BY last_seen_at DESC;
+
+-- name: DeleteUserSession :execrows
+DELETE FROM sessions WHERE id = $1 AND user_id = $2;
+
+-- name: DeleteOtherSessionsCount :execrows
+DELETE FROM sessions WHERE user_id = $1 AND id <> $2;

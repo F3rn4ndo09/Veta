@@ -159,12 +159,14 @@ func (h *Handler) patch(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Email    *string `json:"email"`
 		FullName *string `json:"full_name"`
+		Phone    *string `json:"phone"`
+		JobTitle *string `json:"job_title"`
 		Active   *bool   `json:"active"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	profile := in.Email != nil || in.FullName != nil
+	profile := in.Email != nil || in.FullName != nil || in.Phone != nil || in.JobTitle != nil
 	if !profile && in.Active == nil {
 		httpx.WriteError(w, http.StatusBadRequest, "bad_request", "Solicitud inválida")
 		return
@@ -191,7 +193,7 @@ func (h *Handler) patch(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusUnauthorized, "unauthenticated", "No autenticado")
 		return
 	}
-	_, changed, err := h.d.Service.Patch(r.Context(), &caller, id, PatchInput{Email: in.Email, FullName: in.FullName, Active: in.Active})
+	_, changed, err := h.d.Service.Patch(r.Context(), &caller, id, PatchInput{Email: in.Email, FullName: in.FullName, Phone: in.Phone, JobTitle: in.JobTitle, Active: in.Active})
 	if h.fail(w, r, err) {
 		return
 	}

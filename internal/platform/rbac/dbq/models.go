@@ -88,6 +88,83 @@ type File struct {
 	CreatedBy    *uuid.UUID
 }
 
+type HelpdeskAttachment struct {
+	TicketID   uuid.UUID
+	CommentID  *uuid.UUID
+	FileSha256 string
+	UploadedBy uuid.UUID
+	CreatedAt  pgtype.Timestamptz
+}
+
+type HelpdeskCategory struct {
+	ID          uuid.UUID
+	Name        string
+	Active      bool
+	Sort        int32
+	OwnerRoleID *uuid.UUID
+}
+
+type HelpdeskComment struct {
+	ID        uuid.UUID
+	TicketID  uuid.UUID
+	AuthorID  uuid.UUID
+	Body      string
+	Internal  bool
+	CreatedAt pgtype.Timestamptz
+}
+
+type HelpdeskCounter struct {
+	Year int32
+	Last int32
+}
+
+type HelpdeskEvent struct {
+	ID        int64
+	TicketID  uuid.UUID
+	ActorID   *uuid.UUID
+	Kind      string
+	FromValue string
+	ToValue   string
+	Note      string
+	CreatedAt pgtype.Timestamptz
+}
+
+type HelpdeskSla struct {
+	Priority          string
+	ResponseMinutes   int32
+	ResolutionMinutes int32
+	Always            bool
+}
+
+type HelpdeskTicket struct {
+	ID                uuid.UUID
+	Code              string
+	RequesterID       uuid.UUID
+	CreatedBy         uuid.UUID
+	AssigneeID        *uuid.UUID
+	CategoryID        uuid.UUID
+	SedeID            *uuid.UUID
+	Asset             string
+	Title             string
+	Description       string
+	Priority          string
+	Status            string
+	FirstResponseAt   pgtype.Timestamptz
+	ResolvedAt        pgtype.Timestamptz
+	ClosedAt          pgtype.Timestamptz
+	CanceledAt        pgtype.Timestamptz
+	ResponseDueAt     pgtype.Timestamptz
+	ResolutionDueAt   pgtype.Timestamptz
+	PausedSince       pgtype.Timestamptz
+	PausedSeconds     int32
+	OverdueNotifiedAt pgtype.Timestamptz
+	Solution          string
+	CancelReason      string
+	ReopenCount       int32
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+}
+
 type MfaRecoveryCode struct {
 	ID        uuid.UUID
 	UserID    uuid.UUID
@@ -281,6 +358,8 @@ type User struct {
 	CreatedAt    pgtype.Timestamptz
 	UpdatedAt    pgtype.Timestamptz
 	TotpLastStep pgtype.Int8
+	Phone        string
+	JobTitle     string
 }
 
 type UserRole struct {
