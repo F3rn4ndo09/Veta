@@ -78,7 +78,7 @@ function Timeline({ d }: { d: Detail }) {
     <ol className="m-0 flex list-none flex-col gap-3 p-0">
       {d.timeline.map((e, i) =>
         e.type === 'comment' ? (
-          <li key={i} className={'rounded-xl border p-4 ' + (e.internal ? 'border-brand-300 border-dashed bg-brand-50/60' : 'border-line bg-surface/60')}>
+          <li key={i} className={'rounded-xl border p-4 ' + (e.internal ? 'border-brand/50 border-dashed bg-brand/10' : 'border-line bg-surface/60')}>
             <p className="m-0 flex flex-wrap items-center gap-2 text-xs text-sub">
               <span className="font-medium text-ink">{e.author?.name ?? 'Sistema'}</span>
               <span>{fmt(e.at)}</span>
@@ -249,7 +249,7 @@ export function TicketPage() {
                     maxLength={5000}
                     rows={4}
                     onChange={(e) => setBody(e.target.value)}
-                    className={'rounded-md border px-3 py-2 text-sm text-ink focus:border-brand ' + (internal ? 'border-brand-300 border-dashed bg-brand-50/60' : 'border-field bg-surface/70')}
+                    className={'rounded-md border px-3 py-2 text-sm text-ink focus:border-brand ' + (internal ? 'border-brand/50 border-dashed bg-brand/10' : 'border-field bg-surface/70')}
                     placeholder={internal ? 'Solo lo verán quienes atienden la mesa.' : 'Escriba su mensaje.'}
                   />
                 </label>

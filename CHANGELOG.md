@@ -1,5 +1,33 @@
 # Changelog
 
+## v0.4.0 — Mesa de ayuda, Mi cuenta y Gestión TIC
+
+- Mesa de ayuda TIC: tickets `TIC-AAAA-NNNN` con categoría, prioridad, sede,
+  equipo afectado y capturas (hasta 5 imágenes). Estados abierto, en proceso,
+  en espera, resuelto, cerrado y cancelado; reapertura hasta 7 días y cierre
+  automático a los 7 días de resuelto. ANS por prioridad (respuesta y
+  solución) contados en horario laboral o 24/7, con pausa en espera y aviso al
+  vencer. «Mis tickets» para todos y «Bandeja» con contadores y filtros para
+  quien atiende (`servicio.mesa.atender`); notas internas aparte.
+- Avisos en el portal: campana en la cabecera (se consulta cada minuto) y
+  página «Avisos»; los leídos se borran a los 90 días.
+- Mi cuenta: perfil (nombre, cargo, teléfono), contraseña, verificación en
+  dos pasos (activar con QR o desactivar si el rol no la exige), sesiones
+  abiertas con cierre individual o de las demás, tema y descarga de sus datos
+  en JSON.
+- Gestión TIC: Módulos (activar o desactivar Terceros, Catálogo e inventario
+  y Mesa de ayuda para toda la empresa), Configuración (empresa, horario
+  laboral, categorías y ANS de la mesa), Errores del sistema (servidor,
+  navegador y tareas programadas, agrupados), Rendimiento (tiempos por ruta,
+  p95 aproximado y solicitudes lentas, 30 días) y Respaldos (estado de las
+  ejecuciones de `backup.sh`: al día, atrasado o sin datos).
+- Trabajador de fondo dentro del proceso (un solo activo por candado de la
+  base): vencimientos y cierre automático de tickets, limpieza de avisos y de
+  métricas.
+- Usuarios: teléfono y cargo editables.
+- Migraciones 00015–00021 y siete permisos nuevos; Gerencia ve errores,
+  rendimiento y respaldos.
+
 ## v0.3.0 — Rediseño visual definitivo
 
 - Sistema de vidrio con tokens semánticos (Playfair + Poppins y paleta
