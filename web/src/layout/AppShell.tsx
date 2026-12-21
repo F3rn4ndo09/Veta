@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router'
 import { api, type ListResponse } from '../api'
 import { useSession } from '../auth/session'
+import { ErrorBoundary } from '../components/ErrorBoundary'
 import { LogoMark } from '../components/Loaders'
 import { TopProgress } from '../components/TopProgress'
 import { AccountMenu } from './AccountMenu'
@@ -128,7 +129,9 @@ export function AppShell() {
         </header>
 
         <main key={pathname} className="stagger flex min-w-0 flex-1 flex-col gap-7 px-5 pt-7 pb-10 md:px-10">
-          <Outlet />
+          <ErrorBoundary resetKey={pathname}>
+            <Outlet />
+          </ErrorBoundary>
         </main>
         <footer className="px-5 pb-6 text-xs text-sub md:px-10">
           Veta v{__APP_VERSION__} · Supellex Home

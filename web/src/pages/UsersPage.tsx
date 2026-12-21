@@ -17,6 +17,8 @@ interface UserView {
   id: string
   email: string
   full_name: string
+  phone?: string
+  job_title?: string
   active: boolean
   totp_enabled: boolean
   locked_until: string | null
@@ -70,6 +72,8 @@ function ManageUser({ user, roles, sedes, onChanged, onClose }: {
   const { can, me } = useSession()
   const [fullName, setFullName] = useState(user.full_name)
   const [email, setEmail] = useState(user.email)
+  const [phone, setPhone] = useState(user.phone ?? '')
+  const [jobTitle, setJobTitle] = useState(user.job_title ?? '')
   // role_key -> sede scope ('' = todas las sedes)
   const [assigned, setAssigned] = useState<Record<string, string>>(() =>
     Object.fromEntries(user.roles.map((a) => [a.role_key, a.sede_id ?? ''])),
@@ -96,7 +100,7 @@ function ManageUser({ user, roles, sedes, onChanged, onClose }: {
 
   const saveProfile = (e: FormEvent) => {
     e.preventDefault()
-    run(() => api.patch<UserView>(`/users/${user.id}`, { full_name: fullName, email }), 'Datos guardados.')
+    run(() => api.patch<UserView>(`/users/${user.id}`, { full_name: fullName, email, phone: phone.trim(), job_title: jobTitle.trim() }), 'Datos guardados.')
   }
   const saveRoles = (e: FormEvent) => {
     e.preventDefault()
@@ -112,10 +116,12 @@ function ManageUser({ user, roles, sedes, onChanged, onClose }: {
       {notice && <Alert tone="success">{notice}</Alert>}
 
       {can('sistema.usuarios.editar') && (
-        <form onSubmit={saveProfile} className="grid grid-cols-1 items-end gap-4 md:grid-cols-[1fr_1fr_auto]" noValidate>
+        <form onSubmit={saveProfile} className="grid grid-cols-1 items-end gap-4 md:grid-cols-2" noValidate>
           <TextField label="Nombre completo" value={fullName} onChange={(e) => setFullName(e.target.value)} />
           <TextField label="Correo electrónico" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-          <Button type="submit" disabled={busy}>Guardar datos</Button>
+          <TextField label="Cargo" value={jobTitle} maxLength={100} onChange={(e) => setJobTitle(e.target.value)} />
+          <TextField label="Teléfono" type="tel" value={phone} maxLength={30} onChange={(e) => setPhone(e.target.value)} />
+          <div><Button type="submit" disabled={busy}>Guardar datos</Button></div>
         </form>
       )}
 

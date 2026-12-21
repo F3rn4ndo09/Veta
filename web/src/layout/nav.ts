@@ -112,6 +112,7 @@ export const NAV: NavGroup[] = [
       },
       {
         label: 'Configuración', path: '/tic/configuracion', permission: 'sistema.configuracion.editar', enabled: true, icon: Settings2,
+        fallback: { permission: 'servicio.mesa.configurar', path: '/tic/configuracion' },
         description: 'Datos de la empresa y horario laboral.',
       },
       {

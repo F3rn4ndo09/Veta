@@ -21,6 +21,11 @@ import { ChangePasswordPage } from './pages/ChangePasswordPage'
 import { Dashboard } from './pages/Dashboard'
 import { NotificationsPage } from './pages/NotificationsPage'
 import { AccountPage } from './pages/account/AccountPage'
+import { BackupsPage } from './pages/tic/BackupsPage'
+import { ErrorsPage } from './pages/tic/ErrorsPage'
+import { ModulesPage } from './pages/tic/ModulesPage'
+import { PerformancePage } from './pages/tic/PerformancePage'
+import { SettingsPage } from './pages/tic/SettingsPage'
 import { NewTicketPage } from './pages/helpdesk/NewTicketPage'
 import { TicketPage } from './pages/helpdesk/TicketPage'
 import { TicketsPage } from './pages/helpdesk/TicketsPage'
@@ -61,9 +66,11 @@ function RequireSession({ children, allowEnrollment = false }: { children: React
   return <>{children}</>
 }
 
-function RequirePermission({ permission, children }: { permission: string; children: ReactNode }) {
+/** Renders children when the user holds the permission (or any of a list). */
+function RequirePermission({ permission, children }: { permission: string | string[]; children: ReactNode }) {
   const { can } = useSession()
-  if (!can(permission)) {
+  const any = Array.isArray(permission) ? permission : [permission]
+  if (!any.some((p) => can(p))) {
     return (
       <section className="rounded-2xl glass-1 p-6">
         <h1 className="m-0 font-serif text-2xl font-medium">Sin acceso</h1>
@@ -115,6 +122,11 @@ function AppRoutes() {
           <Route path="inventario/saldos-iniciales" element={<RequirePermission permission="operacion.inventario.ajustar"><InitialBalancesPage /></RequirePermission>} />
           <Route path="inventario/valorizacion" element={<RequirePermission permission="operacion.catalogo.costos"><ValuationPage /></RequirePermission>} />
           <Route path="bitacora" element={<RequirePermission permission="sistema.auditoria.ver"><AuditPage /></RequirePermission>} />
+          <Route path="tic/modulos" element={<RequirePermission permission="sistema.modulos.editar"><ModulesPage /></RequirePermission>} />
+          <Route path="tic/configuracion" element={<RequirePermission permission={['sistema.configuracion.editar', 'servicio.mesa.configurar']}><SettingsPage /></RequirePermission>} />
+          <Route path="tic/errores" element={<RequirePermission permission="sistema.errores.ver"><ErrorsPage /></RequirePermission>} />
+          <Route path="tic/rendimiento" element={<RequirePermission permission="sistema.rendimiento.ver"><PerformancePage /></RequirePermission>} />
+          <Route path="tic/respaldos" element={<RequirePermission permission="sistema.respaldos.ver"><BackupsPage /></RequirePermission>} />
           <Route path="*" element={<section className="rounded-2xl glass-1 p-6"><h1 className="m-0 font-serif text-2xl font-medium">Página no encontrada</h1></section>} />
         </Route>
       </Routes>
