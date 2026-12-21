@@ -31,7 +31,16 @@ func (h *Handler) Register(mux *http.ServeMux, guard func(perm string) func(http
 	mux.Handle("GET /api/v1/files/{sha256}", guard(PermVer)(http.HandlerFunc(h.serve)))
 }
 
-func (h *Handler) upload(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) upload(w http.ResponseWriter, r *http.Request) { Upload(h.st)(w, r) }
+
+// Upload returns the handler of a multipart image upload (field "file"),
+// answering 201 with the stored File. Other modules mount it behind their
+// own permission checks.
+func Upload(st *Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) { upload(st, w, r) }
+}
+
+func upload(st *Store, w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, MaxSize+1<<20)
 	part, hdr, err := r.FormFile("file")
 	if err != nil {
@@ -45,9 +54,9 @@ func (h *Handler) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	defer part.Close()
 	var f File
-	err = db.InTx(r.Context(), h.st.pool, func(tx pgx.Tx) error {
+	err = db.InTx(r.Context(), st.pool, func(tx pgx.Tx) error {
 		var err error
-		f, err = h.st.Put(r.Context(), tx, part, hdr.Filename)
+		f, err = st.Put(r.Context(), tx, part, hdr.Filename)
 		return err
 	})
 	switch {
