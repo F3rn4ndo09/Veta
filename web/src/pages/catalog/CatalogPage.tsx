@@ -5,6 +5,7 @@ import { useSession } from '../../auth/session'
 import { Alert, Badge, Card, Empty, PageHeader, Pager, SelectField, TableWrap, TextField } from '../../components/ui'
 import { SectionTabs } from '../SectionTabs'
 import { ITEM_TYPES, itemTypeLabel, PERM, type Category, type ProductSummary } from './types'
+import { Skeleton } from '../../components/Loaders'
 
 const PAGE = 20
 const DEBOUNCE_MS = 300
@@ -87,7 +88,7 @@ export function CatalogPage() {
         </div>
         {error && <Alert>{error}</Alert>}
         {data === null ? (
-          <p role="status" className="m-0 text-sm text-sub">Cargando…</p>
+          <Skeleton rows={4} />
         ) : data.items.length === 0 ? (
           <Empty>No hay productos con estos filtros.</Empty>
         ) : (

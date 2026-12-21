@@ -5,6 +5,7 @@ import { Alert, Badge, Button, Card, Empty, PageHeader, Pager, SelectField, Tabl
 import { SectionTabs } from '../SectionTabs'
 import { TransferForm } from './TransferForm'
 import { formatDateTime, formatQty, inMySedes, PERM, TRANSFER_STATUS, useBodegas, type Transfer } from './types'
+import { Skeleton } from '../../components/Loaders'
 
 const PAGE = 20
 
@@ -85,7 +86,7 @@ export function TransfersPage() {
         </div>
         {error && <Alert>{error}</Alert>}
         {data === null ? (
-          !error && <p role="status" className="m-0 text-sm text-sub">Cargando…</p>
+          !error && <Skeleton rows={4} />
         ) : items.length === 0 ? (
           <Empty>No hay traslados en esta vista.</Empty>
         ) : (

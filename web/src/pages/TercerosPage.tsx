@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router'
 import { api, ApiError, errorMessage, query, type ListResponse } from '../api'
 import { useSession } from '../auth/session'
 import { Alert, Badge, Button, Card, Checkbox, Empty, fieldError, PageHeader, Pager, SelectField, TableWrap, TextField } from '../components/ui'
+import { Skeleton } from '../components/Loaders'
 
 export interface Tercero {
   id: string
@@ -287,7 +288,7 @@ export function TercerosPage() {
             <Checkbox label="Incluir inactivos" checked={filters.include_inactive} onChange={toggle('include_inactive')} />
           </div>
         </form>
-        {data === null ? <Empty>Cargando…</Empty> : data.items.length === 0 ? <Empty>No se encontraron terceros.</Empty> : (
+        {data === null ? <Skeleton /> : data.items.length === 0 ? <Empty>No se encontraron terceros.</Empty> : (
           <>
             <TableWrap>
               <table className="data-table min-w-[820px]">

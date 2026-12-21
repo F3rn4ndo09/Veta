@@ -6,6 +6,7 @@ import { formatCOP } from '../catalog/types'
 import { SectionTabs } from '../SectionTabs'
 import { AdjustmentForm } from './AdjustmentForm'
 import { ADJUSTMENT_STATUS, formatDateTime, formatQty, inMySedes, PERM, useBodegas, type Adjustment } from './types'
+import { Skeleton } from '../../components/Loaders'
 
 const PAGE = 20
 
@@ -95,7 +96,7 @@ export function AdjustmentsPage() {
         </div>
         {error && <Alert>{error}</Alert>}
         {data === null ? (
-          !error && <p role="status" className="m-0 text-sm text-sub">Cargando…</p>
+          !error && <Skeleton rows={4} />
         ) : data.items.length === 0 ? (
           <Empty>No hay ajustes en este estado.</Empty>
         ) : (

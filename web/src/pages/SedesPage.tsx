@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { api, ApiError, errorMessage, query, type ListResponse } from '../api'
 import { useSession } from '../auth/session'
 import { Alert, Badge, Button, Card, Checkbox, Empty, fieldError, PageHeader, Pager, TableWrap, TextField } from '../components/ui'
+import { Skeleton } from '../components/Loaders'
 
 export interface Sede {
   id: string
@@ -99,7 +100,7 @@ export function SedesPage() {
         />
       )}
       <Card title="Sedes registradas" actions={<Checkbox label="Mostrar inactivas" checked={inactive} onChange={(e) => { setInactive(e.target.checked); setOffset(0) }} />}>
-        {items === null ? <Empty>Cargando…</Empty> : items.length === 0 ? <Empty>No hay sedes.</Empty> : (
+        {items === null ? <Skeleton /> : items.length === 0 ? <Empty>No hay sedes.</Empty> : (
           <>
             <TableWrap>
               <table className="data-table min-w-[720px]">

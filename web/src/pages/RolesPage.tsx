@@ -3,6 +3,7 @@ import { api, errorMessage, type ListResponse } from '../api'
 import { useSession } from '../auth/session'
 import { Alert, Badge, Button, Card, Checkbox, Empty, PageHeader, TableWrap } from '../components/ui'
 import { SystemTabs } from './SystemTabs'
+import { Skeleton } from '../components/Loaders'
 
 export interface Role {
   id: string
@@ -110,7 +111,7 @@ export function RolesPage() {
         />
       )}
       <Card title="Roles">
-        {roles === null ? <Empty>Cargando…</Empty> : roles.length === 0 ? <Empty>No hay roles.</Empty> : (
+        {roles === null ? <Skeleton /> : roles.length === 0 ? <Empty>No hay roles.</Empty> : (
           <TableWrap>
             <table className="data-table min-w-[640px]">
               <thead>

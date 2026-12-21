@@ -5,6 +5,7 @@ import { useSession } from '../../auth/session'
 import { Alert, Badge, Button, Card, Empty, fieldError, PageHeader, SelectField, TableWrap, TextField } from '../../components/ui'
 import { SectionTabs } from '../SectionTabs'
 import { PERM, type Category } from './types'
+import { Skeleton } from '../../components/Loaders'
 
 /** Category list with create and activate/deactivate. The code is fixed once created: it is part of every SKU. */
 export function CategoriesPage() {
@@ -66,7 +67,7 @@ export function CategoriesPage() {
       <Card>
         {error && <Alert>{error}</Alert>}
         {items === null ? (
-          <p role="status" className="m-0 text-sm text-sub">Cargando…</p>
+          <Skeleton rows={4} />
         ) : items.length === 0 ? (
           <Empty>Aún no hay categorías.</Empty>
         ) : (

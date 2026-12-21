@@ -23,6 +23,7 @@ import { RolesPage } from './pages/RolesPage'
 import { SedesPage } from './pages/SedesPage'
 import { TercerosPage } from './pages/TercerosPage'
 import { UsersPage } from './pages/UsersPage'
+import { LogoLoader } from './components/Loaders'
 
 /** Paths where a 401 is expected and must not bounce the user to /login. */
 const PUBLIC_PATHS = ['/login', '/mfa']
@@ -44,7 +45,7 @@ function ApiBridge() {
 }
 
 function Loading() {
-  return <p role="status" className="m-0 p-10 text-sm text-sub">Cargando…</p>
+  return <LogoLoader full />
 }
 
 function RequireSession({ children, allowEnrollment = false }: { children: ReactNode; allowEnrollment?: boolean }) {

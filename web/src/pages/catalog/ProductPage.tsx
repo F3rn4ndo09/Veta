@@ -8,6 +8,7 @@ import { PricesEditor } from './PricesEditor'
 import { ProductForm } from './ProductForm'
 import { itemTypeLabel, PERM, type Category, type ProductView } from './types'
 import { VariantsEditor } from './VariantsEditor'
+import { Skeleton, LogoLoader } from '../../components/Loaders'
 
 const back = <Link to="/catalogo" className="text-sm text-brand-700 underline-offset-2 hover:underline">Volver al catálogo</Link>
 
@@ -37,7 +38,7 @@ export function ProductPage() {
         <PageHeader eyebrow="Catálogo" title="Nuevo producto">{back}</PageHeader>
         {error && <Alert>{error}</Alert>}
         <Card>
-          {categories === null ? <p role="status" className="m-0 text-sm text-sub">Cargando…</p> : (
+          {categories === null ? <Skeleton rows={4} /> : (
             <ProductForm categories={categories} onSaved={(p) => navigate(`/catalogo/${p.id}`, { replace: true })} />
           )}
         </Card>
@@ -46,7 +47,7 @@ export function ProductPage() {
   }
 
   if (product === null || categories === null) {
-    return error ? <Alert>{error}</Alert> : <p role="status" className="m-0 p-10 text-sm text-sub">Cargando…</p>
+    return error ? <Alert>{error}</Alert> : <LogoLoader />
   }
 
   const editable = can(PERM.editar)

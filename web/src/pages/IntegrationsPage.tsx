@@ -3,6 +3,7 @@ import { api, ApiError, errorMessage, type ListResponse } from '../api'
 import { useSession } from '../auth/session'
 import { Alert, Badge, Button, Card, Empty, fieldError, PageHeader, TableWrap, TextField } from '../components/ui'
 import { formatDateTime } from './inventory/types'
+import { Skeleton } from '../components/Loaders'
 
 interface ApiToken {
   id: string
@@ -109,7 +110,7 @@ export function IntegrationsPage() {
         </Card>
       )}
       <Card title="Tokens">
-        {items === null ? <Empty>Cargando…</Empty> : items.length === 0 ? <Empty>No hay tokens emitidos.</Empty> : (
+        {items === null ? <Skeleton /> : items.length === 0 ? <Empty>No hay tokens emitidos.</Empty> : (
           <TableWrap>
             <table className="data-table min-w-[720px]">
               <thead>

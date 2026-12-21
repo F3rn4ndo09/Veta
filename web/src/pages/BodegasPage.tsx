@@ -4,6 +4,7 @@ import { useSession } from '../auth/session'
 import { Alert, Badge, Button, Card, Checkbox, Empty, fieldError, PageHeader, SelectField, TableWrap, TextField } from '../components/ui'
 import type { Bodega } from './inventory/types'
 import type { Sede } from './SedesPage'
+import { Skeleton } from '../components/Loaders'
 
 function BodegaForm({ bodega, onSaved, onCancel }: { bodega: Bodega | null; onSaved: () => void; onCancel: () => void }) {
   const [sedes, setSedes] = useState<Sede[]>([])
@@ -98,7 +99,7 @@ export function BodegasPage() {
         />
       )}
       <Card title="Bodegas registradas" actions={<Checkbox label="Mostrar inactivas" checked={inactive} onChange={(e) => setInactive(e.target.checked)} />}>
-        {items === null ? <Empty>Cargando…</Empty> : items.length === 0 ? <Empty>No hay bodegas.</Empty> : (
+        {items === null ? <Skeleton /> : items.length === 0 ? <Empty>No hay bodegas.</Empty> : (
           <TableWrap>
             <table className="data-table min-w-[560px]">
               <thead>

@@ -1,6 +1,7 @@
 // Small building blocks shared by the pages. Tailwind classes only: the CSP
 // (style-src 'self') forbids inline style attributes.
 import { useId, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react'
+import { Monogram } from './Loaders'
 
 const join = (...c: (string | false | undefined)[]) => c.filter(Boolean).join(' ')
 
@@ -37,17 +38,23 @@ const variants: Record<Variant, string> = {
   danger: 'border-danger bg-white text-danger hover:bg-danger hover:text-white',
 }
 
-export function Button({ variant = 'secondary', className, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant }) {
+/** busy: locks the button (no double submit), sets aria-busy and shows the breathing monogram. */
+export function Button({ variant = 'secondary', className, busy = false, disabled, children, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; busy?: boolean }) {
   return (
     <button
       type="button"
       {...rest}
+      disabled={disabled || busy}
+      aria-busy={busy ? true : undefined}
       className={join(
-        'inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-md border px-4 text-[13px] font-medium disabled:cursor-not-allowed disabled:opacity-60',
+        'press inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-md border px-4 text-[13px] font-medium disabled:cursor-not-allowed disabled:opacity-60 aria-busy:cursor-progress aria-busy:opacity-80',
         variants[variant],
         className,
       )}
-    />
+    >
+      {busy && <Monogram />}
+      {children}
+    </button>
   )
 }
 

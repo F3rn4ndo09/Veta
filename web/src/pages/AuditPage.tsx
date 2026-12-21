@@ -3,6 +3,7 @@ import { api, errorMessage, query, type ListResponse } from '../api'
 import { useSession } from '../auth/session'
 import { Alert, Button, Card, Empty, PageHeader, Pager, SelectField, TableWrap, TextField } from '../components/ui'
 import { actorLabel } from './auditActor'
+import { Skeleton } from '../components/Loaders'
 
 interface AuditEvent {
   id: number
@@ -116,7 +117,7 @@ export function AuditPage() {
           <TextField label="Hasta" type="date" value={filters.to} onChange={(e) => setFilters({ ...filters, to: e.target.value })} />
           <Button type="submit">Filtrar</Button>
         </form>
-        {data === null ? <Empty>Cargando…</Empty> : data.items.length === 0 ? <Empty>No hay eventos para estos filtros.</Empty> : (
+        {data === null ? <Skeleton /> : data.items.length === 0 ? <Empty>No hay eventos para estos filtros.</Empty> : (
           <>
             <TableWrap>
               <table className="data-table min-w-[860px]">

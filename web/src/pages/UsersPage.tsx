@@ -5,6 +5,7 @@ import { Alert, Badge, Button, Card, Checkbox, Empty, PageHeader, Pager, SelectF
 import type { Role } from './RolesPage'
 import type { Sede } from './SedesPage'
 import { SystemTabs } from './SystemTabs'
+import { Skeleton } from '../components/Loaders'
 
 interface Assignment {
   role_id: string
@@ -277,7 +278,7 @@ export function UsersPage() {
           <TextField label="Buscar por nombre o correo" type="search" value={q} onChange={(e) => setQ(e.target.value)} className="min-w-64 flex-1" />
           <Button type="submit">Buscar</Button>
         </form>
-        {data === null ? <Empty>Cargando…</Empty> : data.items.length === 0 ? <Empty>No se encontraron usuarios.</Empty> : (
+        {data === null ? <Skeleton /> : data.items.length === 0 ? <Empty>No se encontraron usuarios.</Empty> : (
           <>
             <TableWrap>
               <table className="data-table min-w-[760px]">

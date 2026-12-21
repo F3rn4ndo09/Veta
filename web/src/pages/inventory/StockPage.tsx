@@ -4,6 +4,7 @@ import { Alert, Card, Checkbox, Empty, PageHeader, Pager, SelectField, TableWrap
 import { formatCOP } from '../catalog/types'
 import { SectionTabs } from '../SectionTabs'
 import { formatQty, useBodegas, type StockRow } from './types'
+import { Skeleton } from '../../components/Loaders'
 
 const PAGE = 50
 
@@ -53,7 +54,7 @@ export function StockPage() {
         </div>
         {(error || bodegas.error) && <Alert>{error ?? bodegas.error}</Alert>}
         {data === null ? (
-          !error && <p role="status" className="m-0 text-sm text-sub">Cargando…</p>
+          !error && <Skeleton rows={4} />
         ) : data.items.length === 0 ? (
           <Empty>No hay existencias con estos filtros.</Empty>
         ) : (
