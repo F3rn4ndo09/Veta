@@ -20,6 +20,9 @@ import { ValuationPage } from './pages/inventory/ValuationPage'
 import { ChangePasswordPage } from './pages/ChangePasswordPage'
 import { Dashboard } from './pages/Dashboard'
 import { NotificationsPage } from './pages/NotificationsPage'
+import { NewTicketPage } from './pages/helpdesk/NewTicketPage'
+import { TicketPage } from './pages/helpdesk/TicketPage'
+import { TicketsPage } from './pages/helpdesk/TicketsPage'
 import { RolesPage } from './pages/RolesPage'
 import { SedesPage } from './pages/SedesPage'
 import { TercerosPage } from './pages/TercerosPage'
@@ -90,6 +93,9 @@ function AppRoutes() {
           <Route index element={<Dashboard />} />
           <Route path="cuenta/contrasena" element={<ChangePasswordPage />} />
           <Route path="avisos" element={<NotificationsPage />} />
+          <Route path="mesa-de-ayuda" element={<TicketsPage />} />
+          <Route path="mesa-de-ayuda/nuevo" element={<NewTicketPage />} />
+          <Route path="mesa-de-ayuda/:code" element={<TicketPage />} />
           <Route path="usuarios" element={<RequirePermission permission="sistema.usuarios.ver"><UsersPage /></RequirePermission>} />
           <Route path="roles" element={<RequirePermission permission="sistema.roles.ver"><RolesPage /></RequirePermission>} />
           <Route path="sedes" element={<RequirePermission permission="core.sedes.ver"><SedesPage /></RequirePermission>} />
