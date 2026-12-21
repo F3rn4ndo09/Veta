@@ -103,6 +103,17 @@ type Module struct {
 	UpdatedBy *uuid.UUID
 }
 
+type Notification struct {
+	ID        int64
+	UserID    uuid.UUID
+	Kind      string
+	Title     string
+	Body      string
+	Link      string
+	ReadAt    pgtype.Timestamptz
+	CreatedAt pgtype.Timestamptz
+}
+
 type PriceList struct {
 	ID          uuid.UUID
 	Code        string
