@@ -61,7 +61,7 @@ fi
 docker image inspect "$repo:$new" >/dev/null 2>&1 || die "image $repo:$new is not present locally"
 
 log "pre-upgrade full backup"
-"$SCRIPT_DIR/backup.sh" full
+VETA_BACKUP_SOURCE=upgrade "$SCRIPT_DIR/backup.sh" full
 label=$(pgbr_info_json | last_backup .label full)
 [ -n "$label" ] || die "could not read the label of the pre-upgrade backup"
 

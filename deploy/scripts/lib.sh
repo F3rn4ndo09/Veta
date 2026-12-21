@@ -109,3 +109,17 @@ wait_healthy() {
 	log "$service is not healthy after ${timeout}s (status: ${status:-no container})"
 	return 1
 }
+
+# record_backup KIND STATUS LABEL STARTED_EPOCH MESSAGE stores the outcome of
+# a backup run in backup_runs (Gestión TIC «Respaldos»). It is best effort:
+# any failure (db down, table missing before the migration) is ignored and
+# never changes the backup's own exit status. The source comes from
+# VETA_BACKUP_SOURCE (timer by default; upgrade.sh sets "upgrade").
+record_backup() {
+	# psql interpolates :'var' only in scripts, not in -c, hence stdin.
+	printf '%s\n' "INSERT INTO backup_runs (kind, status, source, label, started_at, message)
+VALUES (:'kind', :'status', :'source', :'label', to_timestamp(:'started'::bigint), left(:'message', 500));" |
+		compose exec -T db psql -X -q -v ON_ERROR_STOP=1 -U postgres -d veta \
+			-v kind="$1" -v status="$2" -v source="${VETA_BACKUP_SOURCE:-timer}" \
+			-v label="$3" -v started="$4" -v message="$5" -f - >/dev/null 2>&1 || true
+}
