@@ -90,7 +90,7 @@ export function IntegrationsPage() {
 
   return (
     <>
-      <PageHeader eyebrow="Sistema" title="Integraciones" />
+      <PageHeader eyebrow="Gestión TIC" title="Integraciones" />
       {error && <Alert>{error}</Alert>}
       {editable && (
         <Card title="Emitir token de servicio">

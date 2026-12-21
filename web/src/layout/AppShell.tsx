@@ -1,10 +1,17 @@
-import { useEffect, useState, type FormEvent } from 'react'
-import { Link, Outlet, useLocation, useNavigate } from 'react-router'
+// Application frame (spec v0.3.0 §7, SIGEBOS layout): collapsible glass
+// sidebar, sticky glass header with search, sede and account, the page with
+// a staggered entrance, and the version footer.
+import { Menu, PanelLeftClose, PanelLeftOpen, Search as SearchIcon } from 'lucide-react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Outlet, useLocation, useNavigate } from 'react-router'
 import { api, type ListResponse } from '../api'
 import { useSession } from '../auth/session'
-import { Brand } from '../components/Brand'
-import { Button } from '../components/ui'
-import { isActive, NAV, visibleNav } from './nav'
+import { LogoMark } from '../components/Loaders'
+import { TopProgress } from '../components/TopProgress'
+import { AccountMenu } from './AccountMenu'
+import { NAV, visibleNav } from './nav'
+import { DesktopSidebar, MobileDrawer } from './Sidebar'
+import { useSidebar } from './useSidebar'
 
 interface SedeLite {
   id: string
@@ -13,12 +20,6 @@ interface SedeLite {
 }
 
 const SEDE_KEY = 'veta.sede'
-
-function initials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean)
-  const s = (parts[0]?.[0] ?? '') + (parts.length > 1 ? parts[parts.length - 1][0] : '')
-  return s.toUpperCase() || '?'
-}
 
 /** Sede selector fed by me.sedes (all active sedes when all_sedes). */
 function SedePicker() {
@@ -42,7 +43,7 @@ function SedePicker() {
   const current = options.some((o) => o.id === value) ? value : options[0].id
 
   return (
-    <label className="flex items-center gap-2 text-xs text-sub">
+    <label className="hidden items-center gap-2 text-xs text-sub md:flex">
       <span>Sede</span>
       <select
         value={current}
@@ -50,7 +51,7 @@ function SedePicker() {
           setValue(e.target.value)
           localStorage.setItem(SEDE_KEY, e.target.value)
         }}
-        className="min-h-11 rounded-md border border-brand-50 bg-white px-3 text-[13px] text-brand-700"
+        className="min-h-11 rounded-md border border-field bg-surface/70 px-3 text-[13px] text-ink"
       >
         {options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
       </select>
@@ -67,87 +68,67 @@ function Search() {
     navigate('/terceros?q=' + encodeURIComponent(q.trim()))
   }
   return (
-    <form role="search" onSubmit={submit} className="flex max-w-[520px] flex-[1_1_320px] flex-col gap-1">
-      <label htmlFor="global-search" className="text-xs text-sub">Buscar</label>
+    <form role="search" onSubmit={submit} className="relative flex max-w-[460px] min-w-0 flex-[1_1_240px]">
+      <label htmlFor="global-search" className="sr-only">Buscar</label>
+      <SearchIcon aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-sub" />
       <input
         id="global-search"
         type="search"
         value={q}
         onChange={(e) => setQ(e.target.value)}
-        placeholder="Tercero por nombre o documento"
-        className="min-h-11 rounded-md border border-brand-50 bg-white px-3.5 text-sm text-ink focus:border-brand"
+        placeholder="Buscar tercero por nombre o documento"
+        className="min-h-11 w-full rounded-full border border-field bg-surface/70 pr-4 pl-10 text-sm text-ink focus:border-brand"
       />
     </form>
   )
 }
 
 export function AppShell() {
-  const { me, can, logout } = useSession()
+  const { me, can } = useSession()
   const { pathname } = useLocation()
-  const navigate = useNavigate()
+  const sidebar = useSidebar()
+  const menuButton = useRef<HTMLButtonElement>(null)
   if (!me) return null
   const groups = visibleNav(NAV, me.permissions)
+  const rail = sidebar.mode === 'rail'
+
+  const toggleLabel = !sidebar.desktop ? 'Abrir menú' : rail ? 'Desplegar menú' : 'Plegar menú'
+  const ToggleIcon = !sidebar.desktop ? Menu : rail ? PanelLeftOpen : PanelLeftClose
 
   return (
-    <div className="flex min-h-screen flex-col bg-soft text-ink md:flex-row">
-      <aside className="flex shrink-0 flex-col gap-6 bg-dark px-[22px] py-6 text-light md:w-[264px] md:gap-7 md:py-8">
-        <Brand className="px-2.5" />
-        <nav aria-label="Módulos" className="flex flex-col gap-5 text-sm md:gap-[22px]">
-          {groups.map((g) => (
-            <div key={g.label || 'inicio'} className="flex flex-col gap-0.5">
-              {g.label && <span className="px-3 pb-1.5 text-[11px] tracking-[0.16em] text-muted uppercase">{g.label}</span>}
-              {g.items.map((item) => {
-                const active = isActive(item, pathname)
-                return (
-                  <Link
-                    key={item.path}
-                    to={item.path}
-                    aria-current={active ? 'page' : undefined}
-                    className={
-                      'flex min-h-11 items-center rounded-md px-3 no-underline ' +
-                      (active ? 'bg-brand text-white hover:text-white' : 'text-nav hover:text-white')
-                    }
-                  >
-                    {item.label}
-                  </Link>
-                )
-              })}
-            </div>
-          ))}
-        </nav>
-      </aside>
+    <div className="flex min-h-dvh text-ink">
+      <TopProgress />
+      <DesktopSidebar groups={groups} rail={rail} />
+      <MobileDrawer groups={groups} open={sidebar.drawerOpen} onClose={sidebar.closeDrawer} returnFocus={menuButton} />
 
-      <div className="flex min-w-0 flex-1 flex-col gap-7 px-5 pt-6 pb-12 md:px-10 md:pt-7">
-        <header className="flex flex-wrap items-end justify-between gap-4">
-          {can('core.terceros.ver') ? <Search /> : <span />}
-          <div className="flex flex-wrap items-center gap-3">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="glass-2 sticky top-0 z-30 flex min-h-16 items-center gap-3 border-x-0 border-t-0 px-3 md:px-6">
+          <button
+            ref={menuButton}
+            type="button"
+            onClick={sidebar.toggle}
+            aria-controls={sidebar.desktop ? 'menu-lateral' : undefined}
+            aria-expanded={sidebar.desktop ? !rail : sidebar.drawerOpen}
+            aria-label={toggleLabel}
+            title={toggleLabel}
+            className="press inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-md text-sub hover:bg-brand/10 hover:text-ink"
+          >
+            <ToggleIcon aria-hidden="true" className="size-5" strokeWidth={1.75} />
+          </button>
+          <LogoMark className="w-28 shrink-0 text-title lg:hidden" />
+          {can('core.terceros.ver') ? <Search /> : <span className="flex-1" />}
+          <div className="ml-auto flex items-center gap-3">
             <SedePicker />
-            <span
-              aria-label={`Usuario: ${me.user.full_name}`}
-              title={me.user.full_name}
-              className="flex size-11 items-center justify-center rounded-full bg-brand-700 text-sm text-light"
-            >
-              {initials(me.user.full_name)}
-            </span>
-            <Link
-              to="/cuenta/contrasena"
-              className="inline-flex min-h-11 items-center rounded-md px-2 text-[13px] text-brand-700 underline-offset-4 hover:underline"
-            >
-              Cambiar contraseña
-            </Link>
-            <Button
-              onClick={async () => {
-                await logout()
-                navigate('/login', { replace: true })
-              }}
-            >
-              Salir
-            </Button>
+            <AccountMenu />
           </div>
         </header>
-        <main className="flex min-w-0 flex-col gap-7">
+
+        <main key={pathname} className="stagger flex min-w-0 flex-1 flex-col gap-7 px-5 pt-7 pb-10 md:px-10">
           <Outlet />
         </main>
+        <footer className="px-5 pb-6 text-xs text-sub md:px-10">
+          Veta v{__APP_VERSION__} · Supellex Home
+        </footer>
       </div>
     </div>
   )

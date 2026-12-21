@@ -29,7 +29,7 @@ describe('visibleNav', () => {
   })
 
   it('declares the spec groups with future modules disabled', () => {
-    expect(NAV.map((g) => g.label)).toEqual(['', 'Comercial', 'Operación', 'Finanzas', 'Sistema', 'Configuración'])
+    expect(NAV.map((g) => g.label)).toEqual(['', 'Comercial', 'Servicio', 'Operación', 'Finanzas', 'Gestión TIC', 'Configuración'])
     const contab = NAV.flatMap((g) => g.items).find((i) => i.label === 'Contabilidad')
     expect(contab?.enabled).toBe(false)
   })
@@ -68,5 +68,18 @@ describe('visibleNav', () => {
   it('shows "Bodegas" under Configuración with core.bodegas.ver', () => {
     const group = visibleNav(NAV, ['core.bodegas.ver']).find((g) => g.label === 'Configuración')
     expect(group?.items.map((i) => i.label)).toContain('Bodegas')
+  })
+})
+
+describe('v0.4.0 modules (SIGEBOS layout, option A)', () => {
+  it('declares them disabled so they never show yet', () => {
+    const future = ['Panel gerencial', 'Mesa de ayuda', 'Atención al cliente', 'Comunicaciones', 'Inventario tecnológico', 'Cronograma TIC', 'Servidores TIC']
+    const items = NAV.flatMap((g) => g.items)
+    for (const label of future) expect(items.find((i) => i.label === label)?.enabled, label).toBe(false)
+    expect(labels(visibleNav(NAV, ALL))).not.toContain('Mesa de ayuda')
+  })
+
+  it('gives every item an icon', () => {
+    for (const item of NAV.flatMap((g) => g.items)) expect(item.icon, item.label).toBeTruthy()
   })
 })

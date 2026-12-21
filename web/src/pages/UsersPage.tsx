@@ -245,7 +245,7 @@ export function UsersPage() {
 
   return (
     <>
-      <PageHeader eyebrow="Sistema" title="Usuarios y roles">
+      <PageHeader eyebrow="Gestión TIC" title="Usuarios y roles">
         {can('sistema.usuarios.crear') && !creating && <Button variant="primary" onClick={() => setCreating(true)}>+ Nuevo usuario</Button>}
       </PageHeader>
       <SystemTabs />

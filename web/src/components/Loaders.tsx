@@ -29,9 +29,9 @@ export function LogoMark({ className, animate = false }: { className?: string; a
 }
 
 /** The «S» monogram for small waits (busy buttons). */
-export function Monogram({ className }: { className?: string }) {
+export function Monogram({ className, animate = true }: { className?: string; animate?: boolean }) {
   return (
-    <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false" className={join('monogram size-4 shrink-0', className)}>
+    <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false" className={join(animate && 'monogram', 'size-4 shrink-0', className)}>
       <circle cx="10" cy="10" r="9" fill="none" stroke="currentColor" strokeWidth="1.2" />
       <text x="10" y="14.2" textAnchor="middle" fontFamily="Playfair, serif" fontSize="12" fill="currentColor">S</text>
     </svg>

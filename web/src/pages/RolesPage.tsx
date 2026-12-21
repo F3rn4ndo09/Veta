@@ -95,7 +95,7 @@ export function RolesPage() {
 
   return (
     <>
-      <PageHeader eyebrow="Sistema" title="Usuarios y roles" />
+      <PageHeader eyebrow="Gestión TIC" title="Usuarios y roles" />
       <SystemTabs />
       {error && <Alert>{error}</Alert>}
       {selected && (

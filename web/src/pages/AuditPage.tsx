@@ -105,7 +105,7 @@ export function AuditPage() {
 
   return (
     <>
-      <PageHeader eyebrow="Sistema" title="Bitácora" />
+      <PageHeader eyebrow="Gestión TIC" title="Bitácora" />
       {error && <Alert>{error}</Alert>}
       <Card>
         <form onSubmit={submit} className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-[1fr_1.4fr_1fr_1fr_auto]">
