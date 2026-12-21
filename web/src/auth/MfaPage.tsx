@@ -56,7 +56,7 @@ export function MfaVerifyPage({ onDone }: Props) {
 
   return (
     <AuthLayout>
-      <h1 className="m-0 font-serif text-3xl font-medium text-dark">Verificación en dos pasos</h1>
+      <h1 className="m-0 font-serif text-3xl font-medium text-title">Verificación en dos pasos</h1>
       <p className="mt-2 mb-6 text-sm text-sub">
         Escriba el código de 6 dígitos de su aplicación de autenticación, o uno de sus códigos de recuperación.
       </p>
@@ -129,13 +129,13 @@ export function MfaEnrollPage({ onDone }: Props) {
   if (codes) {
     return (
       <AuthLayout>
-        <h1 className="m-0 font-serif text-3xl font-medium text-dark">Códigos de recuperación</h1>
+        <h1 className="m-0 font-serif text-3xl font-medium text-title">Códigos de recuperación</h1>
         <div className="mt-4 flex flex-col gap-4">
           <Alert tone="info">
             <strong className="font-semibold">Guárdelos ahora en un lugar seguro.</strong> Cada código sirve una sola vez si pierde
             su teléfono, y no se volverán a mostrar.
           </Alert>
-          <ul aria-label="Códigos de recuperación" className="m-0 grid list-none grid-cols-2 gap-2 rounded-md bg-soft p-4 font-mono text-sm text-ink">
+          <ul aria-label="Códigos de recuperación" className="m-0 grid list-none grid-cols-2 gap-2 rounded-md bg-surface-2 p-4 font-mono text-sm text-ink">
             {codes.map((c) => <li key={c}>{c}</li>)}
           </ul>
           <Checkbox label="Ya guardé mis códigos de recuperación" checked={saved} onChange={(e) => setSaved(e.target.checked)} />
@@ -148,7 +148,7 @@ export function MfaEnrollPage({ onDone }: Props) {
   const secret = secretFrom(uri)
   return (
     <AuthLayout>
-      <h1 className="m-0 font-serif text-3xl font-medium text-dark">Active la verificación en dos pasos</h1>
+      <h1 className="m-0 font-serif text-3xl font-medium text-title">Active la verificación en dos pasos</h1>
       <p className="mt-2 mb-5 text-sm text-sub">
         Su rol exige un segundo factor. Escanee el código con una aplicación de autenticación (Google Authenticator, Microsoft
         Authenticator, 1Password…) y escriba el código que muestra.
@@ -161,7 +161,7 @@ export function MfaEnrollPage({ onDone }: Props) {
           </div>
           <div className="flex flex-col gap-1">
             <span className="text-xs text-sub">¿No puede escanear? Clave para ingreso manual</span>
-            <code className="rounded-md bg-soft px-3 py-2.5 font-mono text-sm break-all text-ink select-all">{secret}</code>
+            <code className="rounded-md bg-surface-2 px-3 py-2.5 font-mono text-sm break-all text-ink select-all">{secret}</code>
           </div>
           <form onSubmit={confirm} className="flex flex-col gap-4" noValidate>
             <TextField label="Código de 6 dígitos" inputMode="numeric" autoComplete="one-time-code" maxLength={6} required value={code} onChange={(e) => setCode(e.target.value)} />

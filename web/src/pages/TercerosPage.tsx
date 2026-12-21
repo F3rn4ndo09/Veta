@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router'
 import { api, ApiError, errorMessage, query, type ListResponse } from '../api'
 import { useSession } from '../auth/session'
 import { Alert, Badge, Button, Card, Checkbox, Empty, fieldError, PageHeader, Pager, SelectField, TableWrap, TextField } from '../components/ui'
+import { Skeleton } from '../components/Loaders'
 
 export interface Tercero {
   id: string
@@ -247,7 +248,7 @@ export function TercerosPage() {
         {can('core.terceros.exportar') && (
           <a
             href={`/api/v1/terceros/export.csv${filterQuery}`}
-            className="inline-flex min-h-11 items-center rounded-md border border-brand-50 bg-white px-4 text-[13px] font-medium text-brand-700 no-underline hover:border-brand"
+            className="inline-flex min-h-11 items-center rounded-md border border-field bg-surface px-4 text-[13px] font-medium text-brand-ink no-underline hover:border-brand"
           >
             Exportar CSV
           </a>
@@ -287,7 +288,7 @@ export function TercerosPage() {
             <Checkbox label="Incluir inactivos" checked={filters.include_inactive} onChange={toggle('include_inactive')} />
           </div>
         </form>
-        {data === null ? <Empty>Cargando…</Empty> : data.items.length === 0 ? <Empty>No se encontraron terceros.</Empty> : (
+        {data === null ? <Skeleton /> : data.items.length === 0 ? <Empty>No se encontraron terceros.</Empty> : (
           <>
             <TableWrap>
               <table className="data-table min-w-[820px]">

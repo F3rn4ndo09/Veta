@@ -5,6 +5,7 @@ import { Alert, Badge, Button, Card, Empty, PageHeader, Pager, SelectField, Tabl
 import { SectionTabs } from '../SectionTabs'
 import { TransferForm } from './TransferForm'
 import { formatDateTime, formatQty, inMySedes, PERM, TRANSFER_STATUS, useBodegas, type Transfer } from './types'
+import { Skeleton } from '../../components/Loaders'
 
 const PAGE = 20
 
@@ -85,7 +86,7 @@ export function TransfersPage() {
         </div>
         {error && <Alert>{error}</Alert>}
         {data === null ? (
-          !error && <p role="status" className="m-0 text-sm text-sub">Cargando…</p>
+          !error && <Skeleton rows={4} />
         ) : items.length === 0 ? (
           <Empty>No hay traslados en esta vista.</Empty>
         ) : (
@@ -93,7 +94,7 @@ export function TransfersPage() {
             {items.map((t) => {
               const open = t.status === 'despachado' && can(PERM.trasladar)
               return (
-                <li key={t.id} className="flex flex-col gap-3 rounded-md border border-brand-50 p-4">
+                <li key={t.id} className="flex flex-col gap-3 rounded-md border border-line p-4">
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="m-0 text-base font-medium">Traslado {t.number} · {t.from_code} → {t.to_code}</h3>
                     <Badge tone={t.status === 'despachado' ? 'strong' : 'neutral'}>{TRANSFER_STATUS[t.status] ?? t.status}</Badge>
@@ -103,7 +104,7 @@ export function TransfersPage() {
                   <TableWrap>
                     <table className="w-full border-collapse text-left text-sm">
                       <thead>
-                        <tr className="border-b border-brand-50 text-xs text-sub">
+                        <tr className="border-b border-line text-xs text-sub">
                           <th className="py-2 pr-4 font-normal">SKU</th>
                           <th className="py-2 pr-4 font-normal">Producto</th>
                           <th className="py-2 text-right font-normal">Cantidad</th>
@@ -111,7 +112,7 @@ export function TransfersPage() {
                       </thead>
                       <tbody>
                         {t.lines.map((l) => (
-                          <tr key={l.line_no} className="border-b border-brand-50">
+                          <tr key={l.line_no} className="border-b border-line">
                             <td className="py-2 pr-4 font-mono text-xs">{l.sku}</td>
                             <td className="py-2 pr-4">{l.product_name}</td>
                             <td className="py-2 text-right tabular-nums">{formatQty(l.qty)}</td>

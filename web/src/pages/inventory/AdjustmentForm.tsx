@@ -70,7 +70,7 @@ export function AdjustmentForm({ bodegas, onSaved }: Props) {
             const n = i + 1
             const f = `lines[${i}]`
             return (
-              <li key={l.variant.id + i} className="grid grid-cols-1 items-end gap-3 rounded-md border border-brand-50 p-3 md:grid-cols-[2fr_1fr_1fr_1fr_auto]">
+              <li key={l.variant.id + i} className="grid grid-cols-1 items-end gap-3 rounded-md border border-line p-3 md:grid-cols-[2fr_1fr_1fr_1fr_auto]">
                 <p className="m-0 text-sm">
                   <span className="font-mono text-xs">{l.variant.sku}</span> · {l.variant.product_name}
                   {fe(f + '.variant_id') && <span className="block text-xs text-danger">{fe(f + '.variant_id')}</span>}

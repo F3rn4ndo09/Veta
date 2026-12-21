@@ -23,17 +23,18 @@ export function Dashboard() {
           <ul className="m-0 grid list-none grid-cols-1 gap-4 p-0 sm:grid-cols-2 xl:grid-cols-4">
             {shortcuts.map((i) => (
               <li key={i.path}>
-                <Link to={i.path} className="flex h-full min-h-28 flex-col gap-2 rounded-lg bg-white p-5 text-ink no-underline hover:text-ink hover:ring-2 hover:ring-brand-50">
-                  <span className="font-serif text-xl text-dark">{i.label}</span>
+                <Link to={i.path} className="lift glass-1 flex h-full min-h-32 flex-col gap-2 rounded-2xl p-5 text-ink no-underline hover:text-ink">
+                  <i.icon aria-hidden="true" className="size-5 text-brand-ink" strokeWidth={1.75} />
+                  <span className="font-serif text-xl text-title">{i.label}</span>
                   {i.description && <span className="text-[13px] text-sub">{i.description}</span>}
-                  <span className="mt-auto text-xs text-brand">Abrir →</span>
+                  <span className="mt-auto text-xs text-brand-ink">Abrir →</span>
                 </Link>
               </li>
             ))}
           </ul>
         </section>
       ) : (
-        <section className="rounded-lg bg-white p-6 text-sm text-sub">
+        <section className="rounded-2xl glass-1 p-6 text-sm text-sub">
           Su usuario aún no tiene módulos asignados. Pida a un administrador del sistema que le asigne un rol.
         </section>
       )}

@@ -3,6 +3,7 @@ import { api, errorMessage, type ListResponse } from '../api'
 import { useSession } from '../auth/session'
 import { Alert, Badge, Button, Card, Checkbox, Empty, PageHeader, TableWrap } from '../components/ui'
 import { SystemTabs } from './SystemTabs'
+import { Skeleton } from '../components/Loaders'
 
 export interface Role {
   id: string
@@ -53,7 +54,7 @@ function RoleEditor({ role, catalog, onSaved, onClose }: { role: Role; catalog: 
       <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
         {modules.map((m) => (
           <fieldset key={m} className="m-0 flex flex-col border-0 p-0">
-            <legend className="mb-1 text-xs tracking-[0.16em] text-brand uppercase">{m}</legend>
+            <legend className="mb-1 text-xs tracking-[0.16em] text-brand-ink uppercase">{m}</legend>
             {catalog.filter((p) => p.module === m).map((p) => (
               <Checkbox
                 key={p.key}
@@ -94,7 +95,7 @@ export function RolesPage() {
 
   return (
     <>
-      <PageHeader eyebrow="Sistema" title="Usuarios y roles" />
+      <PageHeader eyebrow="Gestión TIC" title="Usuarios y roles" />
       <SystemTabs />
       {error && <Alert>{error}</Alert>}
       {selected && (
@@ -110,7 +111,7 @@ export function RolesPage() {
         />
       )}
       <Card title="Roles">
-        {roles === null ? <Empty>Cargando…</Empty> : roles.length === 0 ? <Empty>No hay roles.</Empty> : (
+        {roles === null ? <Skeleton /> : roles.length === 0 ? <Empty>No hay roles.</Empty> : (
           <TableWrap>
             <table className="data-table min-w-[640px]">
               <thead>

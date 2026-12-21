@@ -18,7 +18,7 @@ export function SectionTabs() {
   if (tabs.length < 2) return null
   return (
     <nav aria-label="Catálogo e inventario" className="-mt-2 overflow-x-auto">
-      <ul className="m-0 flex list-none gap-1 border-b border-brand-50 p-0">
+      <ul className="m-0 flex list-none gap-1 border-b border-line p-0">
         {tabs.map((t) => (
           <li key={t.to}>
             <NavLink
@@ -26,7 +26,7 @@ export function SectionTabs() {
               end={t.end}
               className={({ isActive }) =>
                 'inline-flex min-h-11 items-center px-3 text-sm whitespace-nowrap no-underline ' +
-                (isActive ? 'border-b-2 border-brand font-medium text-brand-700' : 'text-sub hover:text-brand-700')
+                (isActive ? 'border-b-2 border-brand font-medium text-brand-ink' : 'text-sub hover:text-brand-ink')
               }
             >
               {t.label}

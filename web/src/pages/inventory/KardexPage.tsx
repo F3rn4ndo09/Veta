@@ -57,7 +57,7 @@ export function KardexPage() {
       {variant && data && (
         <Card
           title={`Saldo inicial ${formatQty(data.opening)} · saldo final ${formatQty(data.closing)}`}
-          actions={<a href={'/api/v1/inventory/kardex.csv' + qs} download className="text-sm text-brand-700 underline-offset-2 hover:underline">Exportar CSV</a>}
+          actions={<a href={'/api/v1/inventory/kardex.csv' + qs} download className="text-sm text-brand-ink underline-offset-2 hover:underline">Exportar CSV</a>}
         >
           {data.rows.length === 0 ? (
             <Empty>Sin movimientos en el periodo.</Empty>
@@ -65,7 +65,7 @@ export function KardexPage() {
             <TableWrap>
               <table className="w-full border-collapse text-left text-sm">
                 <thead>
-                  <tr className="border-b border-brand-50 text-xs text-sub">
+                  <tr className="border-b border-line text-xs text-sub">
                     <th className="py-2 pr-4 font-normal">Fecha</th>
                     <th className="py-2 pr-4 font-normal">Movimiento</th>
                     <th className="py-2 pr-4 font-normal">Bodega</th>
@@ -76,7 +76,7 @@ export function KardexPage() {
                 </thead>
                 <tbody>
                   {data.rows.map((r, i) => (
-                    <tr key={i} className="border-b border-brand-50">
+                    <tr key={i} className="border-b border-line">
                       <td className="py-2 pr-4 whitespace-nowrap">{formatDateTime(r.at)}</td>
                       <td className="py-2 pr-4">{KIND_LABELS[r.kind] ?? r.kind}</td>
                       <td className="py-2 pr-4">{r.bodega_code}</td>

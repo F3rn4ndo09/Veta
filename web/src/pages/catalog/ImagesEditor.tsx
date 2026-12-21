@@ -120,7 +120,7 @@ export function ImagesEditor({ productId, images, variants = [], onChange, readO
               onDragStart={() => (dragFrom.current = i)}
               onDragOver={(e) => e.preventDefault()}
               onDrop={onDrop(i)}
-              className="flex flex-col gap-2 rounded-md border border-brand-50 bg-white p-3"
+              className="flex flex-col gap-2 rounded-md border border-field bg-surface p-3"
             >
               <img src={img.url} alt={img.alt} className="aspect-square w-full rounded object-cover" loading="lazy" />
               <p className="m-0 text-xs text-sub">{i + 1}. {img.alt || 'Sin texto alternativo'}</p>

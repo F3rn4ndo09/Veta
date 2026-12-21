@@ -15,7 +15,7 @@ interface Props {
 const tags = (s: string) => s.split(',').map((t) => t.trim()).filter(Boolean)
 
 const textArea =
-  'min-h-24 w-full rounded-md border border-brand-50 bg-white px-3.5 py-2 text-sm text-ink focus:border-brand aria-[invalid=true]:border-danger'
+  'min-h-24 w-full rounded-md border border-field bg-surface px-3.5 py-2 text-sm text-ink focus:border-brand aria-[invalid=true]:border-danger'
 
 /**
  * Creates or edits a product's own fields. On create it also sets the

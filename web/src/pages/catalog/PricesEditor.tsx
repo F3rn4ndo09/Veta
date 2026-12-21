@@ -3,6 +3,7 @@ import { api, ApiError, errorMessage, type ListResponse } from '../../api'
 import { useSession } from '../../auth/session'
 import { Alert, Button, Empty, fieldError, TableWrap, TextField } from '../../components/ui'
 import { formatCOP, PERM, toMoney, type PriceEntry, type VariantView } from './types'
+import { Skeleton } from '../../components/Loaders'
 
 interface Props {
   variant: VariantView
@@ -61,7 +62,7 @@ export function PricesEditor({ variant, onChange }: Props) {
     <div className="flex flex-col gap-3">
       {error && <Alert>{error}</Alert>}
       {items === null ? (
-        <p role="status" className="m-0 text-sm text-sub">Cargando…</p>
+        <Skeleton rows={4} />
       ) : items.length === 0 ? (
         <Empty>Sin precios registrados.</Empty>
       ) : (
@@ -69,7 +70,7 @@ export function PricesEditor({ variant, onChange }: Props) {
           <table className="w-full border-collapse text-left text-sm">
             <caption className="sr-only">Historial de precios de {variant.sku}</caption>
             <thead>
-              <tr className="border-b border-brand-50 text-xs text-sub">
+              <tr className="border-b border-line text-xs text-sub">
                 <th className="py-2 pr-4 font-normal">Vigente desde</th>
                 <th className="py-2 pr-4 font-normal">Lista</th>
                 <th className="py-2 font-normal">Precio</th>
@@ -77,7 +78,7 @@ export function PricesEditor({ variant, onChange }: Props) {
             </thead>
             <tbody>
               {items.map((p) => (
-                <tr key={p.list + p.valid_from} className="border-b border-brand-50">
+                <tr key={p.list + p.valid_from} className="border-b border-line">
                   <td className="py-2 pr-4 font-mono text-xs">{p.valid_from}</td>
                   <td className="py-2 pr-4">{p.list}</td>
                   <td className="py-2 tabular-nums">{formatCOP(p.price)}</td>

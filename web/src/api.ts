@@ -37,7 +37,33 @@ const FORM_401 = new Set(['invalid_code', 'invalid_credentials'])
 const GENERIC = 'Ocurrió un error inesperado. Intente de nuevo.'
 const NETWORK = 'No se pudo conectar con el servidor. Revise su conexión.'
 
+// In-flight counter for the top progress bar (spec v0.3.0 §6).
+let inflight = 0
+const inflightListeners = new Set<(n: number) => void>()
+
+/** Calls fn with the number of API requests in flight after each change. */
+export function subscribeInflight(fn: (n: number) => void): () => void {
+  inflightListeners.add(fn)
+  return () => {
+    inflightListeners.delete(fn)
+  }
+}
+
+function setInflight(delta: number) {
+  inflight += delta
+  inflightListeners.forEach((l) => l(inflight))
+}
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  setInflight(1)
+  try {
+    return await send<T>(method, path, body)
+  } finally {
+    setInflight(-1)
+  }
+}
+
+async function send<T>(method: string, path: string, body?: unknown): Promise<T> {
   const init: RequestInit = { method, credentials: 'same-origin', headers: { Accept: 'application/json' } }
   if (body instanceof FormData) {
     // The browser sets the multipart boundary itself.
