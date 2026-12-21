@@ -5,7 +5,6 @@ package account
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -90,5 +89,3 @@ func exportData(ctx context.Context, pool *pgxpool.Pool, user uuid.UUID) (map[st
 	}
 	return out, nil
 }
-
-var errCurrentSession = errors.New("account: cannot revoke the current session here")

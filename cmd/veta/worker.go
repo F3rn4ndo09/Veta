@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"runtime/debug"
 	"time"
 
@@ -68,9 +67,4 @@ func runJob(ctx context.Context, j job) (err error) {
 		}
 	}()
 	return j.run(ctx)
-}
-
-// logReport is the default failure reporter.
-func logReport(name string, err error) {
-	slog.Error("background job failed", "job", name, "err", err)
 }

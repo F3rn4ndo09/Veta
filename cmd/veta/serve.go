@@ -19,9 +19,9 @@ import (
 
 	"github.com/f3rn4ndo09/veta/internal/catalog"
 	"github.com/f3rn4ndo09/veta/internal/core/bodegas"
-	"github.com/f3rn4ndo09/veta/internal/helpdesk"
 	"github.com/f3rn4ndo09/veta/internal/core/sedes"
 	"github.com/f3rn4ndo09/veta/internal/core/terceros"
+	"github.com/f3rn4ndo09/veta/internal/helpdesk"
 	"github.com/f3rn4ndo09/veta/internal/inventory"
 	"github.com/f3rn4ndo09/veta/internal/platform/apitokens"
 	"github.com/f3rn4ndo09/veta/internal/platform/audit"
@@ -34,6 +34,7 @@ import (
 	"github.com/f3rn4ndo09/veta/internal/platform/notify"
 	"github.com/f3rn4ndo09/veta/internal/platform/rbac"
 	"github.com/f3rn4ndo09/veta/internal/platform/settings"
+	"github.com/f3rn4ndo09/veta/internal/platform/telemetry"
 	"github.com/f3rn4ndo09/veta/internal/platform/users"
 	"github.com/f3rn4ndo09/veta/internal/storefront"
 	"github.com/f3rn4ndo09/veta/internal/web"
@@ -44,7 +45,16 @@ const shutdownGrace = 15 * time.Second
 // buildMux wires every route of the application. Each task registers its
 // own routes here; the SPA handler is mounted last, at "/".
 func buildMux(cfg config.Config, pool *pgxpool.Pool) http.Handler {
+	h, _ := buildApp(cfg, pool)
+	return h
+}
+
+// buildApp returns the API handler and the telemetry recorder it reports
+// browser errors to; runServe also installs the recorder as the server's
+// observer and runs its writer.
+func buildApp(cfg config.Config, pool *pgxpool.Pool) (http.Handler, *telemetry.Recorder) {
 	mux := http.NewServeMux()
+	recorder := telemetry.NewRecorder(pool, telemetryBuffer)
 	us := users.NewService(pool)
 	sessions := auth.NewSessions(pool, cfg.SessionIdleTimeout, cfg.SessionAbsoluteTimeout, nil)
 	authn := auth.NewAuthenticator(pool, us, sessions, nil)
@@ -107,6 +117,10 @@ func buildMux(cfg config.Config, pool *pgxpool.Pool) http.Handler {
 	apitokens.NewHandler(tokenSvc).Register(mux, guard)
 	storefront.NewHandler(storefront.NewService(pool), fileStore).Register(mux, apitokens.Middleware(tokenSvc, apitokens.ScopeCatalogRead))
 	mux.Handle("GET /api/v1/audit", guard(string(rbac.AuditoriaVer))(audit.Handler(pool)))
+	telemetry.NewHandler(recorder, func(r *http.Request) (uuid.UUID, bool) {
+		u, ok := auth.CurrentUser(r.Context())
+		return u.ID, ok
+	}).Register(mux, guard)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
@@ -118,11 +132,17 @@ func buildMux(cfg config.Config, pool *pgxpool.Pool) http.Handler {
 	// every state-changing route, and no-sniff/no-store on every API response.
 	limiter := httpx.NewRateLimiter(orDefault(cfg.LoginRatePerMin, 10), orDefault(cfg.LoginRateBurst, 10), maxLimitedIPs, cfg.TrustedProxies, nil)
 	limiter.OnReject = auditRateLimited(pool)
-	return httpx.APIHeaders(auth.CSRFGuard(cfg.BaseURL)(limiter.Limit(auth.RateLimited)(mux)))
+	return httpx.APIHeaders(auth.CSRFGuard(cfg.BaseURL)(limiter.Limit(auth.RateLimited)(httpx.RecordPattern(mux)))), recorder
 }
 
+// telemetryBuffer is the number of queued errors before new ones are dropped.
+const telemetryBuffer = 256
+
+// telemetryRetention is how long route performance is kept.
+const telemetryRetention = 30 * 24 * time.Hour
+
 // backgroundJobs are the periodic tasks of the worker.
-func backgroundJobs(pool *pgxpool.Pool) []job {
+func backgroundJobs(pool *pgxpool.Pool, recorder *telemetry.Recorder) []job {
 	desk := helpdesk.NewService(pool, settings.NewService(pool))
 	notices := notify.NewService(pool)
 	return []job{
@@ -137,6 +157,9 @@ func backgroundJobs(pool *pgxpool.Pool) []job {
 		{name: "notifications.purge", every: 24 * time.Hour, run: func(ctx context.Context) error {
 			_, err := notices.Purge(ctx, time.Now().Add(-90*24*time.Hour))
 			return err
+		}},
+		{name: "telemetry.purge", every: 24 * time.Hour, run: func(ctx context.Context) error {
+			return recorder.Purge(ctx, time.Now().Add(-telemetryRetention))
 		}},
 	}
 }
@@ -198,11 +221,16 @@ func runServe(args []string) int {
 	}
 	defer pool.Close()
 
+	api, recorder := buildApp(cfg, pool)
 	srv := httpx.NewServer(cfg, logger, func(mux *http.ServeMux) {
-		mux.Handle("/", buildMux(cfg, pool))
-	})
+		mux.Handle("/", api)
+	}, httpx.WithObserver(recorder))
 
-	go runWorker(ctx, pool, backgroundJobs(pool), time.Minute, logReport)
+	go recorder.Run(ctx)
+	// Performance lives in this process's memory, so every process flushes
+	// its own (not a worker job, which only the lock holder runs).
+	go flushTelemetry(ctx, recorder, time.Minute)
+	go runWorker(ctx, pool, backgroundJobs(pool, recorder), time.Minute, recorder.Report)
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -226,4 +254,26 @@ func runServe(args []string) int {
 		}
 	}
 	return 0
+}
+
+// flushTelemetry writes the recorder's aggregates every interval and once
+// more on shutdown.
+func flushTelemetry(ctx context.Context, recorder *telemetry.Recorder, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			if err := recorder.Flush(fctx); err != nil {
+				slog.Error("telemetry: final flush failed", "err", err)
+			}
+			cancel()
+			return
+		case <-t.C:
+			if err := recorder.Flush(ctx); err != nil && ctx.Err() == nil {
+				slog.Error("telemetry: flush failed", "err", err)
+			}
+		}
+	}
 }
