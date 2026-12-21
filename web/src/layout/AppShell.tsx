@@ -6,10 +6,13 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router'
 import { api, type ListResponse } from '../api'
 import { useSession } from '../auth/session'
+import { ErrorBoundary } from '../components/ErrorBoundary'
 import { LogoMark } from '../components/Loaders'
 import { TopProgress } from '../components/TopProgress'
 import { AccountMenu } from './AccountMenu'
 import { NAV, visibleNav } from './nav'
+import { NotificationBell } from './NotificationBell'
+import { useModules } from './useModules'
 import { DesktopSidebar, MobileDrawer } from './Sidebar'
 import { useSidebar } from './useSidebar'
 
@@ -88,8 +91,9 @@ export function AppShell() {
   const { pathname } = useLocation()
   const sidebar = useSidebar()
   const menuButton = useRef<HTMLButtonElement>(null)
+  const { disabled } = useModules()
   if (!me) return null
-  const groups = visibleNav(NAV, me.permissions)
+  const groups = visibleNav(NAV, me.permissions, disabled)
   const rail = sidebar.mode === 'rail'
 
   const toggleLabel = !sidebar.desktop ? 'Abrir menú' : rail ? 'Desplegar menú' : 'Plegar menú'
@@ -116,15 +120,18 @@ export function AppShell() {
             <ToggleIcon aria-hidden="true" className="size-5" strokeWidth={1.75} />
           </button>
           <LogoMark className="hidden w-28 shrink-0 text-title sm:block lg:hidden" />
-          {can('core.terceros.ver') ? <Search /> : <span className="flex-1" />}
+          {can('core.terceros.ver') && !disabled.has('terceros') ? <Search /> : <span className="flex-1" />}
           <div className="ml-auto flex items-center gap-3">
             <SedePicker />
+            <NotificationBell />
             <AccountMenu />
           </div>
         </header>
 
         <main key={pathname} className="stagger flex min-w-0 flex-1 flex-col gap-7 px-5 pt-7 pb-10 md:px-10">
-          <Outlet />
+          <ErrorBoundary resetKey={pathname}>
+            <Outlet />
+          </ErrorBoundary>
         </main>
         <footer className="px-5 pb-6 text-xs text-sub md:px-10">
           Veta v{__APP_VERSION__} · Supellex Home

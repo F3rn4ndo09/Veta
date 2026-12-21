@@ -1,11 +1,14 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"image/png"
 	"strings"
 	"time"
 
@@ -353,6 +356,76 @@ func (m *MFA) Disable(ctx context.Context, userID uuid.UUID) error {
 		}
 		return auditUser(ctx, tx, "auth.mfa_disabled", userID, map[string]any{"was_enabled": row.TotpEnabled})
 	})
+}
+
+// DisableSelf turns 2FA off at the user's own request, after checking the
+// current password and a valid code (TOTP or recovery). A wrong password
+// gives ErrInvalidCredentials and a wrong code ErrInvalidCode; both count
+// toward the lockout. Whether a role requires 2FA is checked by the caller.
+func (m *MFA) DisableSelf(ctx context.Context, userID uuid.UUID, pw, code string) error {
+	var outcome error
+	err := db.InTx(ctx, m.pool, func(tx pgx.Tx) error {
+		q := dbq.New(tx)
+		row, err := q.LockUserByID(ctx, userID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return users.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("auth: lock user: %w", err)
+		}
+		now := m.now()
+		if row.LockedUntil.Valid && now.Before(row.LockedUntil.Time) {
+			outcome = ErrLocked
+			return nil
+		}
+		if !row.TotpEnabled {
+			outcome = ErrNoEnrollment
+			return nil
+		}
+		ok, _, verr := password.VerifyPassword(pw, row.PasswordHash)
+		if verr != nil {
+			return fmt.Errorf("auth: verify password: %w", verr)
+		}
+		if !ok {
+			outcome = ErrInvalidCredentials
+			return m.recordFailure(ctx, tx, q, row, "auth.mfa_disable_failed", "password")
+		}
+		if _, ok, err := m.check(ctx, q, row, code, now); err != nil {
+			return err
+		} else if !ok {
+			outcome = ErrInvalidCode
+			return m.recordFailure(ctx, tx, q, row, "auth.mfa_disable_failed", "code")
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if outcome != nil {
+		return outcome
+	}
+	return m.Disable(ctx, userID)
+}
+
+// QRDataURI renders an otpauth:// URI as a PNG QR code data URI, so the
+// browser can show it under the CSP (img-src data:).
+func QRDataURI(uri string) (string, error) {
+	if !strings.HasPrefix(uri, "otpauth://") {
+		return "", fmt.Errorf("auth: not an otpauth uri")
+	}
+	key, err := otp.NewKeyFromURL(uri)
+	if err != nil {
+		return "", fmt.Errorf("auth: parse otpauth uri: %w", err)
+	}
+	img, err := key.Image(240, 240)
+	if err != nil {
+		return "", fmt.Errorf("auth: qr image: %w", err)
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return "", fmt.Errorf("auth: qr png: %w", err)
+	}
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes()), nil
 }
 
 // matchStep returns the TOTP step whose code equals code within ±totpSkew of

@@ -48,6 +48,15 @@ const (
 	BodegasEditar       Permission = "core.bodegas.editar"
 	IntegracionesVer    Permission = "sistema.integraciones.ver"
 	IntegracionesEditar Permission = "sistema.integraciones.editar"
+
+	// v0.4.0.
+	MesaAtender         Permission = "servicio.mesa.atender"
+	MesaConfigurar      Permission = "servicio.mesa.configurar"
+	ModulosEditar       Permission = "sistema.modulos.editar"
+	ConfiguracionEditar Permission = "sistema.configuracion.editar"
+	ErroresVer          Permission = "sistema.errores.ver"
+	RendimientoVer      Permission = "sistema.rendimiento.ver"
+	RespaldosVer        Permission = "sistema.respaldos.ver"
 )
 
 // AdminRoleKey is the role that holds every catalog permission and cannot be
@@ -87,6 +96,13 @@ var All = []PermissionDef{
 	{string(InventarioTrasladar), "Inventario", "Despachar y recibir traslados"},
 	{string(IntegracionesVer), "Sistema", "Ver integraciones"},
 	{string(IntegracionesEditar), "Sistema", "Emitir y revocar tokens"},
+	{string(MesaAtender), "Mesa de ayuda", "Atender tickets (ver todos, asignar, cambiar estado, notas internas)"},
+	{string(MesaConfigurar), "Mesa de ayuda", "Configurar categorías y tiempos de respuesta"},
+	{string(ModulosEditar), "Sistema", "Activar y desactivar módulos"},
+	{string(ConfiguracionEditar), "Sistema", "Editar la configuración general"},
+	{string(ErroresVer), "Sistema", "Ver y resolver errores del sistema"},
+	{string(RendimientoVer), "Sistema", "Ver rendimiento"},
+	{string(RespaldosVer), "Sistema", "Ver el estado de los respaldos"},
 }
 
 // Valid reports whether key is in the catalog.

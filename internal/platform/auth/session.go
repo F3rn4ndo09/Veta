@@ -157,6 +157,63 @@ func (s *Sessions) RevokeAllForUser(ctx context.Context, userID uuid.UUID) error
 	return nil
 }
 
+// ErrSessionNotFound is returned when revoking a session that is not the user's.
+var ErrSessionNotFound = errors.New("auth: session not found")
+
+// SessionInfo describes an open session for its owner.
+type SessionInfo struct {
+	ID         uuid.UUID `json:"id"`
+	CreatedAt  time.Time `json:"created_at"`
+	LastSeenAt time.Time `json:"last_seen_at"`
+	ExpiresAt  time.Time `json:"expires_at"`
+	IP         string    `json:"ip"`
+	UserAgent  string    `json:"user_agent"`
+}
+
+// ListForUser returns the user's signed-in sessions (not those still
+// waiting for the second factor), most recently used first.
+func (s *Sessions) ListForUser(ctx context.Context, userID uuid.UUID) ([]SessionInfo, error) {
+	rows, err := dbq.New(s.pool).ListSessionsForUser(ctx, dbq.ListSessionsForUserParams{
+		UserID: userID, ExpiresAt: pgtype.Timestamptz{Time: s.now(), Valid: true},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("auth: list sessions: %w", err)
+	}
+	out := make([]SessionInfo, 0, len(rows))
+	for _, r := range rows {
+		if !s.now().Before(r.LastSeenAt.Time.Add(s.idle)) {
+			continue // idle-expired; deleted on its next lookup
+		}
+		info := SessionInfo{ID: r.ID, CreatedAt: r.CreatedAt.Time, LastSeenAt: r.LastSeenAt.Time, ExpiresAt: r.ExpiresAt.Time, UserAgent: r.UserAgent}
+		if r.Ip != nil {
+			info.IP = r.Ip.String()
+		}
+		out = append(out, info)
+	}
+	return out, nil
+}
+
+// RevokeByID deletes one of the user's sessions.
+func (s *Sessions) RevokeByID(ctx context.Context, userID, id uuid.UUID) error {
+	n, err := dbq.New(s.pool).DeleteUserSession(ctx, dbq.DeleteUserSessionParams{ID: id, UserID: userID})
+	if err != nil {
+		return fmt.Errorf("auth: revoke session: %w", err)
+	}
+	if n == 0 {
+		return ErrSessionNotFound
+	}
+	return nil
+}
+
+// RevokeOthers deletes every session of the user except keep.
+func (s *Sessions) RevokeOthers(ctx context.Context, userID, keep uuid.UUID) (int, error) {
+	n, err := dbq.New(s.pool).DeleteOtherSessionsCount(ctx, dbq.DeleteOtherSessionsCountParams{UserID: userID, ID: keep})
+	if err != nil {
+		return 0, fmt.Errorf("auth: revoke other sessions: %w", err)
+	}
+	return int(n), nil
+}
+
 func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s

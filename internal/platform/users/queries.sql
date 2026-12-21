@@ -36,7 +36,7 @@ WHERE id = $1
 RETURNING *;
 
 -- name: UpdateUserProfile :one
-UPDATE users SET email = $2, full_name = $3, updated_at = now() WHERE id = $1 RETURNING *;
+UPDATE users SET email = $2, full_name = $3, phone = $4, job_title = $5, updated_at = now() WHERE id = $1 RETURNING *;
 
 -- name: LockAdminCandidates :many
 -- Locks the target and every user holding admin_sistema, in id order so that

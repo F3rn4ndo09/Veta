@@ -46,8 +46,12 @@ func (h *MFAHandler) enroll(w http.ResponseWriter, r *http.Request) {
 	if h.fail(w, r, err, http.StatusBadRequest) {
 		return
 	}
+	qr, err := QRDataURI(uri)
+	if h.fail(w, r, err, http.StatusBadRequest) {
+		return
+	}
 	noStore(w)
-	writeJSON(w, http.StatusOK, map[string]any{"secret_uri": uri})
+	writeJSON(w, http.StatusOK, map[string]any{"secret_uri": uri, "qr": qr})
 }
 
 func (h *MFAHandler) confirm(w http.ResponseWriter, r *http.Request) {

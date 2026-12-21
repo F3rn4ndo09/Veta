@@ -199,6 +199,9 @@ ip=$(psql_db "SELECT host(ip) FROM audit_log WHERE action = 'auth.login_failed' 
 echo "login_failed recorded from $ip (not the proxy $caddy_ip)"
 
 "$SCRIPT_DIR/backup.sh" full
+runs=$(psql_db "SELECT count(*) FROM backup_runs WHERE kind = 'full' AND status = 'ok' AND source = 'timer' AND label <> ''")
+[ "$runs" = 1 ] || die "backup.sh did not record its run in backup_runs (found $runs ok full runs)"
+echo "backup run recorded in backup_runs"
 
 log "backup-check.sh (expect OK)"
 "$SCRIPT_DIR/backup-check.sh"

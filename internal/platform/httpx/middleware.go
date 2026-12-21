@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"runtime/debug"
 	"strings"
 	"time"
 )
@@ -115,16 +116,23 @@ func (s *statusWriter) WriteHeader(code int) {
 }
 
 // accessLog logs one line per request and recovers from panics.
-func accessLog(logger *slog.Logger, trusted []*net.IPNet) func(http.Handler) http.Handler {
+func accessLog(logger *slog.Logger, trusted []*net.IPNet, obs Observer) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
 			sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+			r, pattern := withPatternHolder(r)
 			defer func() {
 				if rec := recover(); rec != nil {
 					logger.Error("panic", "request_id", RequestIDFrom(r.Context()), "panic", rec)
+					if obs != nil {
+						obs.Panic(r.Method, *pattern, rec, debug.Stack(), RequestIDFrom(r.Context()))
+					}
 					sw.status = http.StatusInternalServerError
 					WriteError(w, http.StatusInternalServerError, "internal", "internal error")
+				}
+				if obs != nil {
+					obs.Request(r.Method, *pattern, sw.status, time.Since(start), RequestIDFrom(r.Context()))
 				}
 				logger.Info("request",
 					"request_id", RequestIDFrom(r.Context()),

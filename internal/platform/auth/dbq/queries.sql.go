@@ -34,6 +34,23 @@ func (q *Queries) ClearSessionMFAPending(ctx context.Context, id uuid.UUID) (int
 	return result.RowsAffected(), nil
 }
 
+const deleteOtherSessionsCount = `-- name: DeleteOtherSessionsCount :execrows
+DELETE FROM sessions WHERE user_id = $1 AND id <> $2
+`
+
+type DeleteOtherSessionsCountParams struct {
+	UserID uuid.UUID
+	ID     uuid.UUID
+}
+
+func (q *Queries) DeleteOtherSessionsCount(ctx context.Context, arg DeleteOtherSessionsCountParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteOtherSessionsCount, arg.UserID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteOtherSessionsForUser = `-- name: DeleteOtherSessionsForUser :exec
 DELETE FROM sessions WHERE user_id = $1 AND id <> $2
 `
@@ -93,6 +110,23 @@ DELETE FROM sessions WHERE user_id = $1
 func (q *Queries) DeleteSessionsForUser(ctx context.Context, userID uuid.UUID) error {
 	_, err := q.db.Exec(ctx, deleteSessionsForUser, userID)
 	return err
+}
+
+const deleteUserSession = `-- name: DeleteUserSession :execrows
+DELETE FROM sessions WHERE id = $1 AND user_id = $2
+`
+
+type DeleteUserSessionParams struct {
+	ID     uuid.UUID
+	UserID uuid.UUID
+}
+
+func (q *Queries) DeleteUserSession(ctx context.Context, arg DeleteUserSessionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteUserSession, arg.ID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const disableTOTP = `-- name: DisableTOTP :exec
@@ -202,6 +236,53 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) (S
 	return i, err
 }
 
+const listSessionsForUser = `-- name: ListSessionsForUser :many
+SELECT id, created_at, last_seen_at, expires_at, ip, user_agent FROM sessions
+WHERE user_id = $1 AND NOT mfa_pending AND expires_at > $2
+ORDER BY last_seen_at DESC
+`
+
+type ListSessionsForUserParams struct {
+	UserID    uuid.UUID
+	ExpiresAt pgtype.Timestamptz
+}
+
+type ListSessionsForUserRow struct {
+	ID         uuid.UUID
+	CreatedAt  pgtype.Timestamptz
+	LastSeenAt pgtype.Timestamptz
+	ExpiresAt  pgtype.Timestamptz
+	Ip         *netip.Addr
+	UserAgent  string
+}
+
+func (q *Queries) ListSessionsForUser(ctx context.Context, arg ListSessionsForUserParams) ([]ListSessionsForUserRow, error) {
+	rows, err := q.db.Query(ctx, listSessionsForUser, arg.UserID, arg.ExpiresAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSessionsForUserRow
+	for rows.Next() {
+		var i ListSessionsForUserRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.CreatedAt,
+			&i.LastSeenAt,
+			&i.ExpiresAt,
+			&i.Ip,
+			&i.UserAgent,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUnusedRecoveryCodes = `-- name: ListUnusedRecoveryCodes :many
 SELECT id, code_hash FROM mfa_recovery_codes WHERE user_id = $1 AND used_at IS NULL ORDER BY created_at, id
 `
@@ -260,7 +341,7 @@ func (q *Queries) LockUserByEmail(ctx context.Context, email string) (LockUserBy
 }
 
 const lockUserByID = `-- name: LockUserByID :one
-SELECT id, email, full_name, password_hash, active, totp_secret, totp_enabled, failed_logins, locked_until, created_at, updated_at, totp_last_step FROM users WHERE id = $1 FOR UPDATE
+SELECT id, email, full_name, password_hash, active, totp_secret, totp_enabled, failed_logins, locked_until, created_at, updated_at, totp_last_step, phone, job_title FROM users WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) LockUserByID(ctx context.Context, id uuid.UUID) (User, error) {
@@ -279,6 +360,8 @@ func (q *Queries) LockUserByID(ctx context.Context, id uuid.UUID) (User, error) 
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.TotpLastStep,
+		&i.Phone,
+		&i.JobTitle,
 	)
 	return i, err
 }

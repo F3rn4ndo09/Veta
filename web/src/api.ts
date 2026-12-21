@@ -100,6 +100,11 @@ export const api = {
   patch: <T>(path: string, body: unknown) => request<T>('PATCH', path, body),
   put: <T>(path: string, body: unknown) => request<T>('PUT', path, body),
   del: <T>(path: string) => request<T>('DELETE', path),
+  /** Background calls (polling, error reports) that do not drive the top progress bar. */
+  quiet: {
+    get: <T>(path: string) => send<T>('GET', path),
+    post: <T>(path: string, body?: unknown) => send<T>('POST', path, body ?? {}),
+  },
   /** Multipart upload of one file in the field "file". */
   upload: <T>(path: string, file: File) => {
     const form = new FormData()
@@ -145,4 +150,27 @@ export interface Me {
 export interface ListResponse<T> {
   items: T[]
   total?: number
+}
+
+export interface Notification {
+  id: number
+  kind: string
+  title: string
+  body: string
+  /** In-app path to open, or "" for none. */
+  link: string
+  read_at: string | null
+  created_at: string
+}
+
+export interface NotificationList {
+  items: Notification[]
+  unread: number
+}
+
+export interface Module {
+  key: string
+  label: string
+  description: string
+  enabled: boolean
 }

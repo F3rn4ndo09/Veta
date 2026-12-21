@@ -19,6 +19,20 @@ full | diff) ;;
 *) usage ;;
 esac
 
+started=$(date +%s)
+label=""
+# Record the outcome whatever happens from here (die exits non-zero).
+on_exit() {
+	local rc=$?
+	if [ "$rc" -eq 0 ]; then
+		record_backup "$type" ok "$label" "$started" ""
+	else
+		record_backup "$type" failed "$label" "$started" "backup.sh exited with status $rc"
+	fi
+	return "$rc"
+}
+trap on_exit EXIT
+
 preflight
 [ -n "$(compose ps -q --status running db)" ] || die "the db service is not running"
 
