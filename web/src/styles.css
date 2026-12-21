@@ -213,6 +213,20 @@ html[data-theme="dark"] {
   .stagger > :nth-child(5) { animation-delay: 160ms; }
   .stagger > :nth-child(n + 6) { animation-delay: 200ms; }
 
+  /* Cards that open something rise 2 px on hover (pointer devices only). */
+  .lift {
+    transition: transform 160ms var(--ease-out);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .lift:hover {
+      transform: translateY(-2px);
+    }
+  }
+  .lift:active {
+    transform: scale(0.98);
+    transition-duration: 120ms;
+  }
+
   /* Popovers grow from their button. */
   .pop {
     transform-origin: top right;
@@ -386,7 +400,9 @@ html[data-theme="dark"] {
     animation-name: fade-in;
     animation-delay: 0ms;
   }
-  .press:active:not(:disabled) {
+  .press:active:not(:disabled),
+  .lift:hover,
+  .lift:active {
     transform: none;
   }
   .drawer,

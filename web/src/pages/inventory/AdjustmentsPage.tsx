@@ -11,7 +11,7 @@ import { Skeleton } from '../../components/Loaders'
 const PAGE = 20
 
 const noteArea =
-  'min-h-16 w-full rounded-md border border-brand-50 bg-white px-3.5 py-2 text-sm text-ink focus:border-brand'
+  'min-h-16 w-full rounded-md border border-field bg-surface px-3.5 py-2 text-sm text-ink focus:border-brand'
 
 function Decision({ a, onDone }: { a: Adjustment; onDone: () => void }) {
   const [note, setNote] = useState('')
@@ -105,7 +105,7 @@ export function AdjustmentsPage() {
               const mine = a.created_by === me?.user.id
               const canDecide = a.status === 'borrador' && can(PERM.aprobar) && inMySedes(me, a.sede_id)
               return (
-                <li key={a.id} className="flex flex-col gap-3 rounded-md border border-brand-50 p-4">
+                <li key={a.id} className="flex flex-col gap-3 rounded-md border border-line p-4">
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="m-0 text-base font-medium">Ajuste {a.number} · {a.bodega_code}</h3>
                     <Badge tone={a.status === 'borrador' ? 'strong' : 'neutral'}>{ADJUSTMENT_STATUS[a.status] ?? a.status}</Badge>
@@ -115,7 +115,7 @@ export function AdjustmentsPage() {
                   <TableWrap>
                     <table className="w-full border-collapse text-left text-sm">
                       <thead>
-                        <tr className="border-b border-brand-50 text-xs text-sub">
+                        <tr className="border-b border-line text-xs text-sub">
                           <th className="py-2 pr-4 font-normal">SKU</th>
                           <th className="py-2 pr-4 font-normal">Producto</th>
                           <th className="py-2 pr-4 font-normal">Dirección</th>
@@ -125,7 +125,7 @@ export function AdjustmentsPage() {
                       </thead>
                       <tbody>
                         {a.lines.map((l) => (
-                          <tr key={l.line_no} className="border-b border-brand-50">
+                          <tr key={l.line_no} className="border-b border-line">
                             <td className="py-2 pr-4 font-mono text-xs">{l.sku}</td>
                             <td className="py-2 pr-4">{l.product_name}</td>
                             <td className="py-2 pr-4">{l.direction === 'entrada' ? 'Entrada' : 'Salida'}</td>

@@ -11,7 +11,7 @@ function Lines({ caption, lines }: { caption: string; lines: ValuationLine[] }) 
       <table className="w-full border-collapse text-left text-sm">
         <caption className="pb-2 text-left text-xs text-sub">{caption}</caption>
         <thead>
-          <tr className="border-b border-brand-50 text-xs text-sub">
+          <tr className="border-b border-line text-xs text-sub">
             <th className="py-2 pr-4 font-normal">Código</th>
             <th className="py-2 pr-4 font-normal">Nombre</th>
             <th className="py-2 pr-4 text-right font-normal">En bodega</th>
@@ -21,7 +21,7 @@ function Lines({ caption, lines }: { caption: string; lines: ValuationLine[] }) 
         </thead>
         <tbody>
           {lines.map((l) => (
-            <tr key={l.code} className="border-b border-brand-50">
+            <tr key={l.code} className="border-b border-line">
               <td className="py-2 pr-4 font-mono text-xs">{l.code}</td>
               <td className="py-2 pr-4">{l.name ?? ''}</td>
               <td className="py-2 pr-4 text-right tabular-nums">{formatCOP(l.on_hand_value)}</td>

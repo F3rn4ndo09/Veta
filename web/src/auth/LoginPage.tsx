@@ -40,7 +40,7 @@ export function LoginPage({ onLoggedIn }: { onLoggedIn: () => Promise<unknown> |
 
   return (
     <AuthLayout>
-      <h1 className="m-0 font-serif text-3xl font-medium text-dark">Iniciar sesión</h1>
+      <h1 className="m-0 font-serif text-3xl font-medium text-title">Iniciar sesión</h1>
       <p className="mt-2 mb-6 text-sm text-sub">Ingrese con su correo de Supellex.</p>
       <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
         {error && <Alert>{error}</Alert>}

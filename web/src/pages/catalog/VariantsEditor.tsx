@@ -26,7 +26,7 @@ export function parseAttributes(text: string): Record<string, string> {
 const formatAttributes = (a: Record<string, string>) => Object.entries(a).map(([k, v]) => `${k}: ${v}`).join(' · ')
 
 const textArea =
-  'min-h-20 w-full rounded-md border border-brand-50 bg-white px-3.5 py-2 text-sm text-ink focus:border-brand aria-[invalid=true]:border-danger'
+  'min-h-20 w-full rounded-md border border-field bg-surface px-3.5 py-2 text-sm text-ink focus:border-brand aria-[invalid=true]:border-danger'
 
 /**
  * Variants of a product with their SKU, attributes, price in force and,
@@ -76,7 +76,7 @@ export function VariantsEditor({ product, onChange }: Props) {
       <TableWrap>
         <table className="w-full border-collapse text-left text-sm">
           <thead>
-            <tr className="border-b border-brand-50 text-xs text-sub">
+            <tr className="border-b border-line text-xs text-sub">
               <th className="py-2 pr-4 font-normal">SKU</th>
               <th className="py-2 pr-4 font-normal">Atributos</th>
               <th className="py-2 pr-4 font-normal">Precio público</th>
@@ -86,7 +86,7 @@ export function VariantsEditor({ product, onChange }: Props) {
           </thead>
           <tbody>
             {product.variants.map((v) => (
-              <tr key={v.id} className="border-b border-brand-50 align-top">
+              <tr key={v.id} className="border-b border-line align-top">
                 <td className="py-3 pr-4 font-mono text-xs">{v.sku}</td>
                 <td className="py-3 pr-4">{formatAttributes(v.attributes) || '—'}</td>
                 <td className="py-3 pr-4 tabular-nums">{formatCOP(v.prices.PUBLICO)}</td>

@@ -54,7 +54,7 @@ function RoleEditor({ role, catalog, onSaved, onClose }: { role: Role; catalog: 
       <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
         {modules.map((m) => (
           <fieldset key={m} className="m-0 flex flex-col border-0 p-0">
-            <legend className="mb-1 text-xs tracking-[0.16em] text-brand uppercase">{m}</legend>
+            <legend className="mb-1 text-xs tracking-[0.16em] text-brand-ink uppercase">{m}</legend>
             {catalog.filter((p) => p.module === m).map((p) => (
               <Checkbox
                 key={p.key}

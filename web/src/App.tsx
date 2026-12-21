@@ -60,7 +60,7 @@ function RequirePermission({ permission, children }: { permission: string; child
   const { can } = useSession()
   if (!can(permission)) {
     return (
-      <section className="rounded-lg bg-white p-6">
+      <section className="rounded-2xl glass-1 p-6">
         <h1 className="m-0 font-serif text-2xl font-medium">Sin acceso</h1>
         <p className="mt-2 mb-0 text-sm text-sub">No tiene permiso para ver esta sección. Si lo necesita, pídalo a un administrador del sistema.</p>
       </section>
@@ -105,7 +105,7 @@ function AppRoutes() {
           <Route path="inventario/saldos-iniciales" element={<RequirePermission permission="operacion.inventario.ajustar"><InitialBalancesPage /></RequirePermission>} />
           <Route path="inventario/valorizacion" element={<RequirePermission permission="operacion.catalogo.costos"><ValuationPage /></RequirePermission>} />
           <Route path="bitacora" element={<RequirePermission permission="sistema.auditoria.ver"><AuditPage /></RequirePermission>} />
-          <Route path="*" element={<section className="rounded-lg bg-white p-6"><h1 className="m-0 font-serif text-2xl font-medium">Página no encontrada</h1></section>} />
+          <Route path="*" element={<section className="rounded-2xl glass-1 p-6"><h1 className="m-0 font-serif text-2xl font-medium">Página no encontrada</h1></section>} />
         </Route>
       </Routes>
     </>

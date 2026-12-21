@@ -10,7 +10,7 @@ import { itemTypeLabel, PERM, type Category, type ProductView } from './types'
 import { VariantsEditor } from './VariantsEditor'
 import { Skeleton, LogoLoader } from '../../components/Loaders'
 
-const back = <Link to="/catalogo" className="text-sm text-brand-700 underline-offset-2 hover:underline">Volver al catálogo</Link>
+const back = <Link to="/catalogo" className="text-sm text-brand-ink underline-offset-2 hover:underline">Volver al catálogo</Link>
 
 /** /catalogo/nuevo (no :id) creates a product; /catalogo/:id shows and edits one. */
 export function ProductPage() {

@@ -63,7 +63,7 @@ export function TransferForm({ origins, destinations, onSaved }: Props) {
       {lines.length > 0 && (
         <ol className="m-0 flex list-none flex-col gap-3 p-0">
           {lines.map((l, i) => (
-            <li key={l.variant.id + i} className="grid grid-cols-1 items-end gap-3 rounded-md border border-brand-50 p-3 md:grid-cols-[2fr_1fr_auto]">
+            <li key={l.variant.id + i} className="grid grid-cols-1 items-end gap-3 rounded-md border border-line p-3 md:grid-cols-[2fr_1fr_auto]">
               <p className="m-0 text-sm">
                 <span className="font-mono text-xs">{l.variant.sku}</span> · {l.variant.product_name}
                 {fe(`lines[${i}].variant_id`) && <span className="block text-xs text-danger">{fe(`lines[${i}].variant_id`)}</span>}

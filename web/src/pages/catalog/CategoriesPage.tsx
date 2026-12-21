@@ -61,7 +61,7 @@ export function CategoriesPage() {
   return (
     <div className="flex flex-col gap-6">
       <PageHeader eyebrow="Catálogo" title="Categorías">
-        <Link to="/catalogo" className="text-sm text-brand-700 underline-offset-2 hover:underline">Volver al catálogo</Link>
+        <Link to="/catalogo" className="text-sm text-brand-ink underline-offset-2 hover:underline">Volver al catálogo</Link>
       </PageHeader>
       <SectionTabs />
       <Card>
@@ -74,7 +74,7 @@ export function CategoriesPage() {
           <TableWrap>
             <table className="w-full border-collapse text-left text-sm">
               <thead>
-                <tr className="border-b border-brand-50 text-xs text-sub">
+                <tr className="border-b border-line text-xs text-sub">
                   <th className="py-2 pr-4 font-normal">Código</th>
                   <th className="py-2 pr-4 font-normal">Nombre</th>
                   <th className="py-2 pr-4 font-normal">Padre</th>
@@ -84,7 +84,7 @@ export function CategoriesPage() {
               </thead>
               <tbody>
                 {items.map((c) => (
-                  <tr key={c.id} className="border-b border-brand-50">
+                  <tr key={c.id} className="border-b border-line">
                     <td className="py-2 pr-4 font-mono text-xs">{c.code}</td>
                     <td className="py-2 pr-4">{c.name}</td>
                     <td className="py-2 pr-4">{parentName(c.parent_id)}</td>

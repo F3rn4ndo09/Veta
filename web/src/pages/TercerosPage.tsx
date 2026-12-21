@@ -248,7 +248,7 @@ export function TercerosPage() {
         {can('core.terceros.exportar') && (
           <a
             href={`/api/v1/terceros/export.csv${filterQuery}`}
-            className="inline-flex min-h-11 items-center rounded-md border border-brand-50 bg-white px-4 text-[13px] font-medium text-brand-700 no-underline hover:border-brand"
+            className="inline-flex min-h-11 items-center rounded-md border border-field bg-surface px-4 text-[13px] font-medium text-brand-ink no-underline hover:border-brand"
           >
             Exportar CSV
           </a>

@@ -5,12 +5,14 @@ import { Monogram } from './Loaders'
 
 const join = (...c: (string | false | undefined)[]) => c.filter(Boolean).join(' ')
 
-export function PageHeader({ eyebrow, title, children }: { eyebrow?: string; title: string; children?: ReactNode }) {
+/** Screen header (SIGEBOS pattern): eyebrow, title, optional text and the actions, primary first. */
+export function PageHeader({ eyebrow, title, text, children }: { eyebrow?: string; title: string; text?: string; children?: ReactNode }) {
   return (
     <div className="flex flex-wrap items-end justify-between gap-4">
-      <div className="flex flex-col gap-1.5">
-        {eyebrow && <span className="text-xs tracking-[0.16em] text-brand uppercase">{eyebrow}</span>}
-        <h1 className="m-0 font-serif text-4xl leading-tight font-medium text-dark md:text-[44px]">{title}</h1>
+      <div className="flex max-w-[68ch] flex-col gap-1.5">
+        {eyebrow && <span className="text-xs tracking-[0.16em] text-brand-ink uppercase">{eyebrow}</span>}
+        <h1 className="m-0 font-serif text-4xl leading-tight font-medium text-balance text-title md:text-[44px]">{title}</h1>
+        {text && <p className="m-0 text-sm text-sub">{text}</p>}
       </div>
       {children && <div className="flex flex-wrap gap-3">{children}</div>}
     </div>
@@ -19,7 +21,7 @@ export function PageHeader({ eyebrow, title, children }: { eyebrow?: string; tit
 
 export function Card({ title, actions, children, className }: { title?: string; actions?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <section className={join('flex flex-col gap-4 rounded-lg bg-white p-6', className)}>
+    <section className={join('glass-1 flex flex-col gap-4 rounded-2xl p-6', className)}>
       {(title || actions) && (
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           {title && <h2 className="m-0 font-serif text-[22px] font-medium">{title}</h2>}
@@ -34,8 +36,8 @@ export function Card({ title, actions, children, className }: { title?: string; 
 type Variant = 'primary' | 'secondary' | 'danger'
 const variants: Record<Variant, string> = {
   primary: 'border-transparent bg-brand text-white hover:bg-brand-600',
-  secondary: 'border-brand-50 bg-white text-brand-700 hover:border-brand',
-  danger: 'border-danger bg-white text-danger hover:bg-danger hover:text-white',
+  secondary: 'border-field bg-surface/70 text-brand-ink hover:border-brand',
+  danger: 'border-danger/60 bg-surface/70 text-danger hover:bg-danger/10',
 }
 
 /** busy: locks the button (no double submit), sets aria-busy and shows the breathing monogram. */
@@ -58,7 +60,7 @@ export function Button({ variant = 'secondary', className, busy = false, disable
   )
 }
 
-const control = 'min-h-11 w-full rounded-md border border-brand-50 bg-white px-3.5 text-sm text-ink focus:border-brand aria-[invalid=true]:border-danger'
+const control = 'min-h-11 w-full rounded-md border border-field bg-surface px-3.5 text-sm text-ink focus:border-brand aria-[invalid=true]:border-danger'
 
 interface FieldProps {
   label: string
@@ -108,7 +110,7 @@ export function Checkbox({ label, className, ...rest }: InputHTMLAttributes<HTML
 export function Alert({ children, tone = 'error' }: { children: ReactNode; tone?: 'error' | 'info' | 'success' }) {
   const tones = {
     error: 'border-danger/30 bg-danger/5 text-danger',
-    info: 'border-brand-50 bg-soft text-brand-700',
+    info: 'border-line bg-surface-2 text-brand-ink',
     success: 'border-ok/30 bg-ok/5 text-ok',
   }
   return (
@@ -119,7 +121,7 @@ export function Alert({ children, tone = 'error' }: { children: ReactNode; tone?
 }
 
 export function Badge({ children, tone = 'neutral' }: { children: ReactNode; tone?: 'neutral' | 'strong' | 'soft' }) {
-  const tones = { neutral: 'bg-brand-50 text-brand-700', strong: 'bg-brand-600 text-white', soft: 'bg-soft text-brand-700' }
+  const tones = { neutral: 'bg-brand-50 text-brand-700', strong: 'bg-brand-600 text-white', soft: 'bg-surface-2 text-brand-ink' }
   return <span className={join('inline-block rounded-full px-2.5 py-1 text-xs whitespace-nowrap', tones[tone])}>{children}</span>
 }
 

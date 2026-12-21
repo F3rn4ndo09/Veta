@@ -64,7 +64,7 @@ function Json({ label, value }: { label: string; value: unknown }) {
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-1">
       <span className="text-xs text-sub">{label}</span>
-      <pre className="m-0 max-h-72 overflow-auto rounded-md bg-soft p-3 text-xs text-ink">{JSON.stringify(value, null, 2)}</pre>
+      <pre className="m-0 max-h-72 overflow-auto rounded-md bg-surface-2 p-3 text-xs text-ink">{JSON.stringify(value, null, 2)}</pre>
     </div>
   )
 }

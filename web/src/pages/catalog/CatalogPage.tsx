@@ -58,7 +58,7 @@ export function CatalogPage() {
   return (
     <div className="flex flex-col gap-6">
       <PageHeader eyebrow="Operación" title="Catálogo">
-        <Link to="/catalogo/categorias" className={linkButton + ' border-brand-50 bg-white text-brand-700 hover:border-brand'}>Categorías</Link>
+        <Link to="/catalogo/categorias" className={linkButton + ' border-line bg-surface text-brand-ink hover:border-brand'}>Categorías</Link>
         {can(PERM.crear) && (
           <Link to="/catalogo/nuevo" className={linkButton + ' border-transparent bg-brand text-white hover:bg-brand-600'}>Nuevo producto</Link>
         )}
@@ -95,7 +95,7 @@ export function CatalogPage() {
           <TableWrap>
             <table className="w-full border-collapse text-left text-sm">
               <thead>
-                <tr className="border-b border-brand-50 text-xs text-sub">
+                <tr className="border-b border-line text-xs text-sub">
                   <th className="py-2 pr-4 font-normal">Producto</th>
                   <th className="py-2 pr-4 font-normal">SKU</th>
                   <th className="py-2 pr-4 font-normal">Categoría</th>
@@ -105,9 +105,9 @@ export function CatalogPage() {
               </thead>
               <tbody>
                 {data.items.map((p) => (
-                  <tr key={p.id} className="border-b border-brand-50 align-top">
+                  <tr key={p.id} className="border-b border-line align-top">
                     <td className="py-3 pr-4">
-                      <Link to={`/catalogo/${p.id}`} className="font-medium text-brand-700 underline-offset-2 hover:underline">{p.name}</Link>
+                      <Link to={`/catalogo/${p.id}`} className="font-medium text-brand-ink underline-offset-2 hover:underline">{p.name}</Link>
                     </td>
                     <td className="py-3 pr-4 font-mono text-xs">
                       {p.skus.slice(0, 3).map((s) => <div key={s}>{s}</div>)}
