@@ -1,7 +1,7 @@
-// Account menu in the header (SIGEBOS layout, spec v0.3.0 §7.1): password,
+// Account menu in the header (SIGEBOS layout, spec v0.3.0 §7.1): Mi cuenta,
 // theme and sign-out. Escape and an outside click close it; focus returns to
 // the chip.
-import { ChevronDown, KeyRound, LogOut, Monitor, Moon, Sun } from 'lucide-react'
+import { ChevronDown, CircleUserRound, LogOut, Monitor, Moon, Sun } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useSession } from '../auth/session'
@@ -81,10 +81,10 @@ export function AccountMenu() {
             className={item}
             onClick={() => {
               setOpen(false)
-              navigate('/cuenta/contrasena')
+              navigate('/cuenta')
             }}
           >
-            <KeyRound aria-hidden="true" className="size-4 text-sub" /> Cambiar contraseña
+            <CircleUserRound aria-hidden="true" className="size-4 text-sub" /> Mi cuenta
           </button>
           <div role="group" aria-label="Tema" className="mt-1 border-t border-line pt-2">
             <p className="m-0 px-3 pb-1 text-[11px] tracking-[0.16em] text-sub uppercase">Tema</p>

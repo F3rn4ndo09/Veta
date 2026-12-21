@@ -2,16 +2,18 @@ import { Link } from 'react-router'
 import { useSession } from '../auth/session'
 import { PageHeader } from '../components/ui'
 import { NAV, visibleNav } from '../layout/nav'
+import { useModules } from '../layout/useModules'
 
 /** Phase 0: greeting, date and permission-based quick access. No metrics. */
 export function Dashboard() {
   const { me } = useSession()
+  const { disabled } = useModules()
   if (!me) return null
   const today = new Intl.DateTimeFormat('es-CO', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date())
   const firstName = me.user.full_name.trim().split(/\s+/)[0] ?? ''
-  const shortcuts = visibleNav(NAV, me.permissions)
+  const shortcuts = visibleNav(NAV, me.permissions, disabled)
     .flatMap((g) => g.items)
-    .filter((i) => i.path !== '/')
+    .filter((i) => i.path !== '/' && i.path !== '/cuenta' && i.path !== '/avisos')
 
   return (
     <>

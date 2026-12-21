@@ -2,10 +2,14 @@
 // future phases carry enabled:false and are never shown. Groups follow the
 // SIGEBOS layout (spec v0.3.0 §7.2); the v0.4.0+ modules are option A.
 import {
-  CalendarClock, CalendarDays, Calculator, Contact, FileText, Gauge, Hammer, Headset, History, Landmark,
-  LayoutDashboard, LifeBuoy, type LucideIcon, Megaphone, MonitorSmartphone, Package, PencilRuler, Plug, Receipt,
-  Server, ShoppingBag, ShoppingCart, Store, UserCog, Users, Wallet, Warehouse,
+  Activity, Bell, Blocks, Bug, CalendarClock, CalendarDays, Calculator, CircleUserRound, Contact, DatabaseBackup,
+  FileText, Gauge, Hammer, Headset, History, Landmark, LayoutDashboard, LifeBuoy, type LucideIcon, Megaphone,
+  MonitorSmartphone, Package, PencilRuler, Plug, Receipt, Server, Settings2, ShoppingBag, ShoppingCart, Store,
+  UserCog, Users, Wallet, Warehouse,
 } from 'lucide-react'
+
+/** Modules an administrator can switch off in Gestión TIC › Módulos. */
+export type ModuleKey = 'terceros' | 'catalogo' | 'mesa'
 
 export interface NavItem {
   label: string
@@ -20,6 +24,8 @@ export interface NavItem {
   description?: string
   /** Shown instead, at its own path, to users who lack permission but hold this one. */
   fallback?: { permission: string; path: string }
+  /** Switchable module the item belongs to; hidden while it is disabled. */
+  module?: ModuleKey
 }
 
 export interface NavGroup {
@@ -47,7 +53,7 @@ export const NAV: NavGroup[] = [
       future('Pedidos', '/pedidos', 'comercial.pedidos.ver', ShoppingBag),
       future('Proyectos Diseño 360', '/proyectos', 'comercial.proyectos.ver', PencilRuler),
       {
-        label: 'Terceros', path: '/terceros', permission: 'core.terceros.ver', enabled: true, icon: Contact,
+        label: 'Terceros', path: '/terceros', permission: 'core.terceros.ver', enabled: true, icon: Contact, module: 'terceros',
         description: 'Clientes, proveedores y empleados con su documento y DV.',
       },
     ],
@@ -55,7 +61,10 @@ export const NAV: NavGroup[] = [
   {
     label: 'Servicio',
     items: [
-      future('Mesa de ayuda', '/mesa-de-ayuda', 'servicio.mesa.ver', LifeBuoy),
+      {
+        label: 'Mesa de ayuda', path: '/mesa-de-ayuda', permission: null, enabled: true, icon: LifeBuoy, module: 'mesa',
+        description: 'Reporte fallas de equipos, red o sistemas y siga su atención.',
+      },
       future('Atención al cliente', '/atencion', 'servicio.pqr.ver', Headset),
       future('Comunicaciones', '/comunicaciones', 'servicio.comunicaciones.ver', Megaphone),
     ],
@@ -64,7 +73,7 @@ export const NAV: NavGroup[] = [
     label: 'Operación',
     items: [
       {
-        label: 'Catálogo e inventario', path: '/catalogo', permission: 'operacion.catalogo.ver', enabled: true, icon: Package, also: ['/inventario'],
+        label: 'Catálogo e inventario', path: '/catalogo', permission: 'operacion.catalogo.ver', enabled: true, icon: Package, also: ['/inventario'], module: 'catalogo',
         fallback: { permission: 'operacion.inventario.ver', path: '/inventario' },
         description: 'Productos con SKU, precios e imágenes; existencias, ajustes, traslados y kardex.',
       },
@@ -97,6 +106,26 @@ export const NAV: NavGroup[] = [
         label: 'Integraciones', path: '/integraciones', permission: 'sistema.integraciones.ver', enabled: true, icon: Plug,
         description: 'Tokens de servicio para la web pública (veta-public).',
       },
+      {
+        label: 'Módulos', path: '/tic/modulos', permission: 'sistema.modulos.editar', enabled: true, icon: Blocks,
+        description: 'Active o desactive módulos para toda la empresa.',
+      },
+      {
+        label: 'Configuración', path: '/tic/configuracion', permission: 'sistema.configuracion.editar', enabled: true, icon: Settings2,
+        description: 'Datos de la empresa y horario laboral.',
+      },
+      {
+        label: 'Errores del sistema', path: '/tic/errores', permission: 'sistema.errores.ver', enabled: true, icon: Bug,
+        description: 'Fallas del servidor, del navegador y de tareas programadas.',
+      },
+      {
+        label: 'Rendimiento', path: '/tic/rendimiento', permission: 'sistema.rendimiento.ver', enabled: true, icon: Activity,
+        description: 'Tiempos de respuesta por ruta y solicitudes lentas.',
+      },
+      {
+        label: 'Respaldos', path: '/tic/respaldos', permission: 'sistema.respaldos.ver', enabled: true, icon: DatabaseBackup,
+        description: 'Estado de las copias de seguridad de la base de datos.',
+      },
       future('Inventario tecnológico', '/tic/inventario', 'tic.inventario.ver', MonitorSmartphone),
       future('Cronograma TIC', '/tic/cronograma', 'tic.cronograma.ver', CalendarClock),
       future('Servidores TIC', '/tic/servidores', 'tic.servidores.ver', Server),
@@ -115,17 +144,25 @@ export const NAV: NavGroup[] = [
       },
     ],
   },
+  {
+    label: 'Cuenta',
+    items: [
+      { label: 'Mi cuenta', path: '/cuenta', permission: null, enabled: true, icon: CircleUserRound },
+      { label: 'Avisos', path: '/avisos', permission: null, enabled: true, icon: Bell },
+    ],
+  },
 ]
 
 /**
  * Keeps the enabled items the user may see and drops groups left empty. An
  * item the user lacks permission for is still shown, pointing at its
- * fallback path, when they hold the fallback's permission.
+ * fallback path, when they hold the fallback's permission. Items of a
+ * disabled module are hidden.
  */
-export function visibleNav(nav: NavGroup[], permissions: string[]): NavGroup[] {
+export function visibleNav(nav: NavGroup[], permissions: string[], disabled: ReadonlySet<string> = new Set()): NavGroup[] {
   const has = new Set(permissions)
   const resolve = (i: NavItem): NavItem | null => {
-    if (!i.enabled) return null
+    if (!i.enabled || (i.module && disabled.has(i.module))) return null
     if (i.permission === null || has.has(i.permission)) return i
     if (i.fallback && has.has(i.fallback.permission)) {
       return { ...i, path: i.fallback.path, permission: i.fallback.permission, also: [i.path, ...(i.also ?? [])] }
