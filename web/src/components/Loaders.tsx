@@ -48,7 +48,7 @@ export function LogoLoader({ full = false, label = 'Cargando…' }: { full?: boo
         full ? 'min-h-[60dvh] p-10' : 'py-12',
       )}
     >
-      <LogoMark animate className={full ? 'w-56' : 'w-40'} />
+      <LogoMark animate className={full ? 'w-72 max-w-[80vw]' : 'w-48'} />
       <span className="text-xs tracking-[0.3em] text-sub uppercase">{label}</span>
     </div>
   )

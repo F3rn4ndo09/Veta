@@ -55,8 +55,9 @@ export function DesktopSidebar({ groups, rail }: { groups: NavGroup[]; rail: boo
       id="menu-lateral"
       aria-label="Menú principal"
       className={join(
-        'sidebar glass-nav sticky top-0 hidden h-dvh shrink-0 flex-col gap-7 overflow-x-hidden overflow-y-auto py-6 text-light lg:flex',
-        rail ? 'w-[76px] px-3' : 'w-[264px] px-[22px]',
+        'sidebar glass-nav sticky top-0 z-40 hidden h-dvh shrink-0 flex-col gap-7 py-6 text-light lg:flex',
+        // The rail lets its tooltips out; the expanded column scrolls when long.
+        rail ? 'w-[76px] overflow-visible px-3' : 'w-[264px] overflow-x-hidden overflow-y-auto px-[22px]',
       )}
     >
       <Link to="/" aria-label="Inicio" className="flex min-h-11 items-center px-2.5 text-light no-underline hover:text-white">

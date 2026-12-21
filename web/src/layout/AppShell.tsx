@@ -115,7 +115,7 @@ export function AppShell() {
           >
             <ToggleIcon aria-hidden="true" className="size-5" strokeWidth={1.75} />
           </button>
-          <LogoMark className="w-28 shrink-0 text-title lg:hidden" />
+          <LogoMark className="hidden w-28 shrink-0 text-title sm:block lg:hidden" />
           {can('core.terceros.ver') ? <Search /> : <span className="flex-1" />}
           <div className="ml-auto flex items-center gap-3">
             <SedePicker />
