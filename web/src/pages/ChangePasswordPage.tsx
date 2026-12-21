@@ -3,7 +3,7 @@ import { api, errorMessage } from '../api'
 import { Alert, Button, Card, PageHeader, TextField } from '../components/ui'
 
 /** Self-service password change: proves the current password; other sessions end. */
-export function ChangePasswordPage() {
+export function ChangePasswordForm() {
   const [current, setCurrent] = useState('')
   const [next, setNext] = useState('')
   const [repeat, setRepeat] = useState('')
@@ -34,21 +34,27 @@ export function ChangePasswordPage() {
   }
 
   return (
+    <form onSubmit={submit} className="flex max-w-md flex-col gap-4" noValidate>
+      {error && <Alert>{error}</Alert>}
+      {notice && <Alert tone="success">{notice}</Alert>}
+      <TextField label="Contraseña actual" type="password" autoComplete="current-password" required value={current} onChange={(e) => setCurrent(e.target.value)} />
+      <TextField label="Contraseña nueva" type="password" autoComplete="new-password" required hint="Mínimo 12 caracteres" value={next} onChange={(e) => setNext(e.target.value)} />
+      <TextField label="Repita la contraseña nueva" type="password" autoComplete="new-password" required value={repeat} onChange={(e) => setRepeat(e.target.value)} />
+      <div>
+        <Button type="submit" variant="primary" disabled={busy || !current || !next || !repeat}>
+          {busy ? 'Guardando…' : 'Cambiar contraseña'}
+        </Button>
+      </div>
+    </form>
+  )
+}
+
+export function ChangePasswordPage() {
+  return (
     <>
       <PageHeader eyebrow="Mi cuenta" title="Cambiar contraseña" />
       <Card>
-        <form onSubmit={submit} className="flex max-w-md flex-col gap-4" noValidate>
-          {error && <Alert>{error}</Alert>}
-          {notice && <Alert tone="success">{notice}</Alert>}
-          <TextField label="Contraseña actual" type="password" autoComplete="current-password" required value={current} onChange={(e) => setCurrent(e.target.value)} />
-          <TextField label="Contraseña nueva" type="password" autoComplete="new-password" required hint="Mínimo 12 caracteres" value={next} onChange={(e) => setNext(e.target.value)} />
-          <TextField label="Repita la contraseña nueva" type="password" autoComplete="new-password" required value={repeat} onChange={(e) => setRepeat(e.target.value)} />
-          <div>
-            <Button type="submit" variant="primary" disabled={busy || !current || !next || !repeat}>
-              {busy ? 'Guardando…' : 'Cambiar contraseña'}
-            </Button>
-          </div>
-        </form>
+        <ChangePasswordForm />
       </Card>
     </>
   )

@@ -20,6 +20,7 @@ import { ValuationPage } from './pages/inventory/ValuationPage'
 import { ChangePasswordPage } from './pages/ChangePasswordPage'
 import { Dashboard } from './pages/Dashboard'
 import { NotificationsPage } from './pages/NotificationsPage'
+import { AccountPage } from './pages/account/AccountPage'
 import { NewTicketPage } from './pages/helpdesk/NewTicketPage'
 import { TicketPage } from './pages/helpdesk/TicketPage'
 import { TicketsPage } from './pages/helpdesk/TicketsPage'
@@ -91,6 +92,7 @@ function AppRoutes() {
         <Route path="/mfa/enroll" element={<RequireSession allowEnrollment><MfaEnrollPage onDone={refresh} /></RequireSession>} />
         <Route element={<RequireSession><AppShell /></RequireSession>}>
           <Route index element={<Dashboard />} />
+          <Route path="cuenta" element={<AccountPage />} />
           <Route path="cuenta/contrasena" element={<ChangePasswordPage />} />
           <Route path="avisos" element={<NotificationsPage />} />
           <Route path="mesa-de-ayuda" element={<TicketsPage />} />

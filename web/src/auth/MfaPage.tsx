@@ -72,7 +72,7 @@ export function MfaVerifyPage({ onDone }: Props) {
   )
 }
 
-function secretFrom(uri: string): string {
+export function secretFrom(uri: string): string {
   try {
     const s = new URL(uri).searchParams.get('secret') ?? ''
     return s.replace(/(.{4})/g, '$1 ').trim()
