@@ -23,14 +23,17 @@ import (
 	"github.com/f3rn4ndo09/veta/internal/core/terceros"
 	"github.com/f3rn4ndo09/veta/internal/helpdesk"
 	"github.com/f3rn4ndo09/veta/internal/inventory"
+	"github.com/f3rn4ndo09/veta/internal/platform/account"
 	"github.com/f3rn4ndo09/veta/internal/platform/apitokens"
 	"github.com/f3rn4ndo09/veta/internal/platform/audit"
 	"github.com/f3rn4ndo09/veta/internal/platform/auth"
+	"github.com/f3rn4ndo09/veta/internal/platform/backups"
 	"github.com/f3rn4ndo09/veta/internal/platform/config"
 	"github.com/f3rn4ndo09/veta/internal/platform/crypto"
 	"github.com/f3rn4ndo09/veta/internal/platform/db"
 	"github.com/f3rn4ndo09/veta/internal/platform/files"
 	"github.com/f3rn4ndo09/veta/internal/platform/httpx"
+	"github.com/f3rn4ndo09/veta/internal/platform/modules"
 	"github.com/f3rn4ndo09/veta/internal/platform/notify"
 	"github.com/f3rn4ndo09/veta/internal/platform/rbac"
 	"github.com/f3rn4ndo09/veta/internal/platform/settings"
@@ -67,12 +70,13 @@ func buildApp(cfg config.Config, pool *pgxpool.Pool) (http.Handler, *telemetry.R
 	guard := authz.Guard(ah.Middleware(), auth.MFAEnrollmentGate(authz.RequiresMFA))
 
 	var mfa users.MFADisabler
+	var mfaSvc *auth.MFA
 	// config.Load guarantees a 32-byte key; without one (bare test configs) the
 	// MFA routes are simply not mounted.
 	if aead, err := crypto.NewAEAD(cfg.EncryptionKey); err == nil {
 		m := auth.NewMFA(pool, us, sessions, aead, nil)
 		auth.NewMFAHandler(m, ah.Middleware()).Register(mux)
-		mfa = m
+		mfa, mfaSvc = m, m
 	}
 	users.NewHandler(users.HandlerDeps{
 		Service: us, Sessions: sessions, MFA: mfa,
@@ -117,9 +121,29 @@ func buildApp(cfg config.Config, pool *pgxpool.Pool) (http.Handler, *telemetry.R
 	apitokens.NewHandler(tokenSvc).Register(mux, guard)
 	storefront.NewHandler(storefront.NewService(pool), fileStore).Register(mux, apitokens.Middleware(tokenSvc, apitokens.ScopeCatalogRead))
 	mux.Handle("GET /api/v1/audit", guard(string(rbac.AuditoriaVer))(audit.Handler(pool)))
-	telemetry.NewHandler(recorder, func(r *http.Request) (uuid.UUID, bool) {
+	caller := func(r *http.Request) (uuid.UUID, bool) {
 		u, ok := auth.CurrentUser(r.Context())
 		return u.ID, ok
+	}
+	telemetry.NewHandler(recorder, caller).Register(mux, guard)
+	backups.NewHandler(backups.NewService(pool)).Register(mux, guard)
+
+	// v0.4.0: settings, switchable modules, notifications, help desk, account.
+	settingsSvc := settings.NewService(pool)
+	settings.NewHandler(settingsSvc).Register(mux, guard)
+	modulesSvc := modules.NewService(pool)
+	modules.NewHandler(modulesSvc).Register(mux, guard)
+	notify.NewHandler(notify.NewService(pool), caller).Register(mux, guard)
+	helpdesk.NewHandler(helpdesk.HandlerDeps{
+		Service: helpdesk.NewService(pool, settingsSvc), Files: fileStore, Caller: caller, Can: can,
+	}).Register(mux, guard)
+	account.NewHandler(account.Deps{
+		Pool: pool, Users: us, Sessions: sessions, MFA: mfaSvc, RequiresMFA: authz.RequiresMFA,
+		Caller: func(r *http.Request) (uuid.UUID, uuid.UUID, bool) {
+			u, ok := auth.CurrentUser(r.Context())
+			sess, okS := auth.CurrentSession(r.Context())
+			return u.ID, sess.ID, ok && okS
+		},
 	}).Register(mux, guard)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -132,7 +156,7 @@ func buildApp(cfg config.Config, pool *pgxpool.Pool) (http.Handler, *telemetry.R
 	// every state-changing route, and no-sniff/no-store on every API response.
 	limiter := httpx.NewRateLimiter(orDefault(cfg.LoginRatePerMin, 10), orDefault(cfg.LoginRateBurst, 10), maxLimitedIPs, cfg.TrustedProxies, nil)
 	limiter.OnReject = auditRateLimited(pool)
-	return httpx.APIHeaders(auth.CSRFGuard(cfg.BaseURL)(limiter.Limit(auth.RateLimited)(httpx.RecordPattern(mux)))), recorder
+	return httpx.APIHeaders(auth.CSRFGuard(cfg.BaseURL)(limiter.Limit(auth.RateLimited)(modules.Gate(modulesSvc)(httpx.RecordPattern(mux))))), recorder
 }
 
 // telemetryBuffer is the number of queued errors before new ones are dropped.
