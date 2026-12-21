@@ -28,3 +28,16 @@ func WriteJSON(w http.ResponseWriter, status int, v any) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
+
+// DecodeJSON reads one JSON object of at most max bytes into dst, rejecting
+// unknown fields and trailing data. On failure it writes a 400 and returns false.
+func DecodeJSON(w http.ResponseWriter, r *http.Request, dst any, max int64) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, max)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil || dec.More() {
+		WriteError(w, http.StatusBadRequest, "bad_request", "Solicitud inválida")
+		return false
+	}
+	return true
+}

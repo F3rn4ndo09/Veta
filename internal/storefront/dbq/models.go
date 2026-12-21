@@ -96,6 +96,13 @@ type MfaRecoveryCode struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+type Module struct {
+	Key       string
+	Enabled   bool
+	UpdatedAt pgtype.Timestamptz
+	UpdatedBy *uuid.UUID
+}
+
 type PriceList struct {
 	ID          uuid.UUID
 	Code        string
@@ -167,6 +174,13 @@ type Session struct {
 	ExpiresAt  pgtype.Timestamptz
 	Ip         *netip.Addr
 	UserAgent  string
+}
+
+type Setting struct {
+	Key       string
+	Value     []byte
+	UpdatedAt pgtype.Timestamptz
+	UpdatedBy *uuid.UUID
 }
 
 type StockBalance struct {
