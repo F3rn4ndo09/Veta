@@ -1,0 +1,143 @@
+# Veta production stack: PostgreSQL 18 + pgBackRest, one-shot migrations,
+# the Veta server and Caddy (internal TLS, LAN/Tailscale only).
+#
+#   cp .env.example .env && chmod 600 .env   # then fill it in
+#   docker compose up -d
+#
+# Variables come from deploy/.env (see .env.example). The db port is never
+# published; Caddy publishes 443 only on the VM's LAN IP (VETA_BIND_IP_LAN)
+# and its Tailscale IP (VETA_BIND_IP_TS), never on 0.0.0.0.
+name: veta
+
+x-veta-image: &veta-image
+  image: ${VETA_IMAGE:-ghcr.io/f3rn4ndo09/veta}:${VETA_VERSION:?set VETA_VERSION in .env}
+  build:
+    context: ..
+    dockerfile: deploy/Dockerfile
+    args:
+      VERSION: ${VETA_VERSION}
+
+# migrate and veta read exactly the same environment.
+x-veta-env: &veta-env
+  VETA_ENV: prod
+  VETA_LISTEN_ADDR: ":8080"
+  VETA_DATABASE_URL: postgres://veta:${VETA_DB_PASSWORD:?set VETA_DB_PASSWORD in .env}@db:5432/veta?sslmode=disable
+  VETA_ENCRYPTION_KEY: ${VETA_ENCRYPTION_KEY:?set VETA_ENCRYPTION_KEY in .env}
+  VETA_BASE_URL: https://${VETA_HOSTNAME:?set VETA_HOSTNAME in .env}
+  # Only Caddy may set X-Forwarded-For: its fixed IP on the proxy network.
+  VETA_TRUSTED_PROXIES: ${VETA_CADDY_IP:-172.30.250.10}/32
+  VETA_SESSION_IDLE: ${VETA_SESSION_IDLE:-30m}
+  VETA_SESSION_ABSOLUTE: ${VETA_SESSION_ABSOLUTE:-12h}
+  # Per-client-IP limit on login, second factor and password change.
+  VETA_LOGIN_RATE_PER_MIN: ${VETA_LOGIN_RATE_PER_MIN:-10}
+  VETA_LOGIN_RATE_BURST: ${VETA_LOGIN_RATE_BURST:-10}
+
+x-veta-hardening: &veta-hardening
+  user: "65532:65532"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  db:
+    build: ./postgres
+    image: ${VETA_DB_IMAGE:-veta-db}:18
+    environment:
+      VETA_DB_PASSWORD: ${VETA_DB_PASSWORD:?set VETA_DB_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - pgbackrest-repo:/var/lib/pgbackrest
+    networks: [backend]
+    # Runs as the unprivileged postgres user: it needs no capabilities.
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    shm_size: 256mb
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "postgres"]
+      interval: 5s
+      timeout: 5s
+      start_period: 60s
+      retries: 10
+    restart: unless-stopped
+
+  migrate:
+    <<: [*veta-image, *veta-hardening]
+    command: ["migrate", "up"]
+    environment: *veta-env
+    networks: [backend]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  veta:
+    <<: [*veta-image, *veta-hardening]
+    command: ["serve"]
+    environment: *veta-env
+    # Product images (content-addressed). The only writable path besides /tmp.
+    volumes:
+      - veta-files:/var/lib/veta/files
+    # Internal networks only: Veta never needs to reach the internet.
+    networks: [backend, proxy]
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2.11
+    environment:
+      VETA_HOSTNAME: ${VETA_HOSTNAME:?set VETA_HOSTNAME in .env}
+    ports:
+      # Never 0.0.0.0, never port-forwarded from the internet. LAN and
+      # Tailscale. An empty VETA_BIND_IP_LAN means Tailscale only: 443 is
+      # then published on the VM's loopback instead of the LAN.
+      - "${VETA_BIND_IP_LAN:-127.0.0.1}:443:443"
+      - "${VETA_BIND_IP_TS:?set VETA_BIND_IP_TS in .env}:443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      # edge carries the published port; proxy reaches Veta.
+      edge: {}
+      proxy:
+        ipv4_address: ${VETA_CADDY_IP:-172.30.250.10}
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    # Plain-HTTP probe on a port that is never published (see Caddyfile).
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/healthz"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    depends_on:
+      veta:
+        condition: service_healthy
+    restart: unless-stopped
+
+networks:
+  # db, migrate and veta: no route outside the host.
+  backend:
+    internal: true
+  # Caddy and veta only, also without a route outside the host. Caddy has a
+  # fixed IP here, the only one Veta trusts for X-Forwarded-For.
+  proxy:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${VETA_EDGE_SUBNET:-172.30.250.0/28}
+  # Caddy only: publishes 443 on the LAN/Tailscale IPs.
+  edge: {}
+
+volumes:
+  pgdata:
+  veta-files:
+  pgbackrest-repo:
+  caddy-data:
+  caddy-config:

@@ -1,0 +1,78 @@
+@import "tailwindcss";
+
+/* Self-hosted fonts (no Google CDN). Latin subset covers Spanish. */
+@import "@fontsource/playfair/latin-400.css";
+@import "@fontsource/playfair/latin-500.css";
+@import "@fontsource/playfair/latin-600.css";
+@import "@fontsource/poppins/latin-400.css";
+@import "@fontsource/poppins/latin-500.css";
+@import "@fontsource/poppins/latin-600.css";
+
+/* Brand tokens, exact values from the spec (section 11). */
+@theme {
+  --color-brand: #77614f;
+  --color-brand-50: #d8cdc4;
+  --color-brand-100: #ccbeb2;
+  --color-brand-200: #c0ae9f;
+  --color-brand-300: #ab9481;
+  --color-brand-400: #9b7f68;
+  --color-brand-600: #4c3e33;
+  --color-brand-700: #342a22;
+  --color-brand-800: #15110e;
+  --color-light: #E2E0DC;
+  --color-soft: #f1efee;
+  --color-muted: #b3b3b3;
+  --color-dark: #000000;
+  /* Neutrals of the approved mockup (artboard A). */
+  --color-ink: #1c1815;
+  --color-sub: #5b5550;
+  --color-line: #e4e0dc;
+  --color-nav: #d6d2cd;
+  --color-danger: #a1281c;
+  --color-ok: #1f6b3a;
+
+  --font-serif: "Playfair", serif;
+  --font-sans: "Poppins", sans-serif;
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-brand);
+    outline-offset: 2px;
+  }
+  a {
+    color: var(--color-brand);
+  }
+  a:hover {
+    color: var(--color-brand-600);
+  }
+}
+
+/* Semantic data tables (mockup .t). */
+@layer components {
+  .data-table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 0.875rem;
+  }
+  .data-table th,
+  .data-table td {
+    border-bottom: 1px solid var(--color-line);
+    padding: 14px 16px;
+    text-align: left;
+    vertical-align: top;
+  }
+  .data-table thead th {
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--color-sub);
+  }
+  .data-table tbody tr:last-child td,
+  .data-table tbody tr:last-child th {
+    border-bottom: none;
+  }
+}

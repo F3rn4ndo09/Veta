@@ -1,0 +1,43 @@
+# Caddy in front of Veta. LAN/Tailscale only: certificates come from Caddy's
+# own internal CA (no ACME, nothing is requested from the internet) and only
+# port 443 is published, on VETA_BIND_IP_LAN and VETA_BIND_IP_TS. Install the
+# root certificate (/data/caddy/pki/authorities/local/root.crt) on the
+# workstations and phones: see docs/ops/despliegue-proxmox.md.
+{
+	# No admin API: change the config by restarting the container.
+	admin off
+	# Port 80 is not published; do not try to redirect it.
+	auto_https disable_redirects
+	# The root goes to the workstations, not into this container's store.
+	skip_install_trust
+	# Only TCP 443 is published and allowed by the firewall: do not advertise
+	# HTTP/3 (UDP), browsers would try it first and time out.
+	servers {
+		protocols h1 h2
+	}
+}
+
+{$VETA_HOSTNAME} {
+	tls internal
+
+	encode zstd gzip
+
+	# Caddy replaces any client-supplied X-Forwarded-For with the real peer;
+	# Veta trusts it because Caddy's IP on the proxy network is in
+	# VETA_TRUSTED_PROXIES.
+	reverse_proxy veta:8080
+
+	# Security headers (CSP, frame, nosniff, ...) are set by Veta itself;
+	# only drop the server banner here.
+	header -Server
+
+	log {
+		output stdout
+		format json
+	}
+}
+
+# Container health check only: port 8081 is not published.
+http://:8081 {
+	respond /healthz "ok" 200
+}

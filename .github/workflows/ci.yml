@@ -1,0 +1,76 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: veta
+          POSTGRES_PASSWORD: veta
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U veta"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      VETA_TEST_DATABASE_URL: postgres://veta:veta@127.0.0.1:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: make lint test
+      # veta-public is a separate binary: it must build without the SPA and
+      # without linking the database driver.
+      - run: go build -o /dev/null ./cmd/veta-public
+      - run: "! go list -deps ./cmd/veta-public | grep -q jackc/pgx"
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      # The binary embeds the build: compile it and test the handler against
+      # the real dist (the go job runs against the committed placeholder).
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go test ./internal/web/... && go build -o /dev/null ./cmd/veta
+        working-directory: .
+
+  # End-to-end deployment: compose stack (PostgreSQL 18 + pgBackRest, Veta,
+  # Caddy), admin via CLI, healthz through Caddy, backup.sh full,
+  # point-in-time and latest restore-test.sh (must print RESTORE OK).
+  deploy-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: shellcheck
+        run: shellcheck deploy/scripts/*.sh deploy/postgres/*.sh
+      - name: veta-public image
+        run: docker build -f deploy/public/Dockerfile --build-arg VERSION=ci -t veta-public:ci .
+      - name: make smoke
+        # Explicit bash: runs with -eo pipefail, so a failing smoke fails the step.
+        shell: bash
+        run: make smoke 2>&1 | tee smoke.log
+      - name: RESTORE OK printed
+        run: tail -n 1 smoke.log | grep -qx 'RESTORE OK'

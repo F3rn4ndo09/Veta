@@ -1,0 +1,11 @@
+# Daily at 07:00 (VM local time, America/Bogota): after the 02:00 pgBackRest
+# backup and the 03:00 vzdump, before the working day.
+[Unit]
+Description=Daily Veta backup health check at 07:00
+
+[Timer]
+OnCalendar=*-*-* 07:00:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,12 @@
+# Daily at 02:00 (VM local time). The vzdump job of the VM to PBS runs at
+# 03:00, so it captures the repository with the night's backup.
+[Unit]
+Description=Daily Veta pgBackRest backup at 02:00
+
+[Timer]
+OnCalendar=*-*-* 02:00:00
+# If the VM was off at 02:00, run at the next boot.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

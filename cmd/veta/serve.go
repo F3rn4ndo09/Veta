@@ -1,0 +1,204 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/f3rn4ndo09/veta/internal/catalog"
+	"github.com/f3rn4ndo09/veta/internal/core/bodegas"
+	"github.com/f3rn4ndo09/veta/internal/core/sedes"
+	"github.com/f3rn4ndo09/veta/internal/core/terceros"
+	"github.com/f3rn4ndo09/veta/internal/inventory"
+	"github.com/f3rn4ndo09/veta/internal/platform/apitokens"
+	"github.com/f3rn4ndo09/veta/internal/platform/audit"
+	"github.com/f3rn4ndo09/veta/internal/platform/auth"
+	"github.com/f3rn4ndo09/veta/internal/platform/config"
+	"github.com/f3rn4ndo09/veta/internal/platform/crypto"
+	"github.com/f3rn4ndo09/veta/internal/platform/db"
+	"github.com/f3rn4ndo09/veta/internal/platform/files"
+	"github.com/f3rn4ndo09/veta/internal/platform/httpx"
+	"github.com/f3rn4ndo09/veta/internal/platform/rbac"
+	"github.com/f3rn4ndo09/veta/internal/platform/users"
+	"github.com/f3rn4ndo09/veta/internal/storefront"
+	"github.com/f3rn4ndo09/veta/internal/web"
+)
+
+const shutdownGrace = 15 * time.Second
+
+// buildMux wires every route of the application. Each task registers its
+// own routes here; the SPA handler is mounted last, at "/".
+func buildMux(cfg config.Config, pool *pgxpool.Pool) http.Handler {
+	mux := http.NewServeMux()
+	us := users.NewService(pool)
+	sessions := auth.NewSessions(pool, cfg.SessionIdleTimeout, cfg.SessionAbsoluteTimeout, nil)
+	authn := auth.NewAuthenticator(pool, us, sessions, nil)
+	authz := rbac.NewAuthorizer(pool)
+	ah := auth.NewHandler(authn, sessions, us, auth.HandlerConfig{BaseURL: cfg.BaseURL, TrustedProxies: cfg.TrustedProxies, Access: authz, RequiresMFA: authz.RequiresMFA})
+	ah.Register(mux)
+	// Chain of every protected non-auth route: authentication, then the MFA
+	// enrolment gate (any role of the user requiring 2FA), then the permission.
+	// Future modules protect their routes through the same guard.
+	guard := authz.Guard(ah.Middleware(), auth.MFAEnrollmentGate(authz.RequiresMFA))
+
+	var mfa users.MFADisabler
+	// config.Load guarantees a 32-byte key; without one (bare test configs) the
+	// MFA routes are simply not mounted.
+	if aead, err := crypto.NewAEAD(cfg.EncryptionKey); err == nil {
+		m := auth.NewMFA(pool, us, sessions, aead, nil)
+		auth.NewMFAHandler(m, ah.Middleware()).Register(mux)
+		mfa = m
+	}
+	users.NewHandler(users.HandlerDeps{
+		Service: us, Sessions: sessions, MFA: mfa,
+		Caller: func(r *http.Request) (uuid.UUID, bool) {
+			u, ok := auth.CurrentUser(r.Context())
+			return u.ID, ok
+		},
+		Can: func(r *http.Request, perm string) (bool, error) {
+			u, ok := auth.CurrentUser(r.Context())
+			if !ok {
+				return false, nil
+			}
+			return authz.Can(r.Context(), u.ID, rbac.Permission(perm), nil)
+		},
+	}).Register(mux, guard)
+	rbac.NewHandler(rbac.NewService(pool)).Register(mux, guard)
+	sedes.NewHandler(sedes.NewService(pool)).Register(mux, guard)
+	terceros.NewHandler(terceros.NewService(pool)).Register(mux, guard)
+	// inventory.Checker blocks deactivating a bodega with stock and changing
+	// the item type of a product with movements.
+	bodegaSvc := bodegas.NewService(pool).WithStockChecker(inventory.Checker{})
+	bodegas.NewHandler(bodegaSvc).Register(mux, guard)
+	fileStore := files.NewStore(pool, cfg.FilesDir)
+	files.NewHandler(fileStore).Register(mux, guard)
+	// canIn answers permission checks made inside handlers: in one sede, or
+	// in any sede when sede is nil (e.g. publishing a product).
+	canIn := func(r *http.Request, perm string, sede *uuid.UUID) (bool, error) {
+		u, ok := auth.CurrentUser(r.Context())
+		if !ok {
+			return false, nil
+		}
+		return authz.Can(r.Context(), u.ID, rbac.Permission(perm), sede)
+	}
+	can := func(r *http.Request, perm string) (bool, error) { return canIn(r, perm, nil) }
+	inventorySvc := inventory.NewService(pool)
+	catalogSvc := catalog.NewService(pool).WithMovementChecker(inventory.Checker{})
+	catalog.NewHandler(catalog.HandlerDeps{Service: catalogSvc, Can: can, Costs: inventorySvc.AvgCosts}).Register(mux, guard)
+	inventory.NewHandler(inventory.HandlerDeps{Service: inventorySvc, Can: canIn}).Register(mux, guard)
+	// Service tokens: administered by people with sistema.integraciones.*,
+	// used by veta-public on the internal, session-less, read-only routes.
+	tokenSvc := apitokens.NewService(pool)
+	apitokens.NewHandler(tokenSvc).Register(mux, guard)
+	storefront.NewHandler(storefront.NewService(pool), fileStore).Register(mux, apitokens.Middleware(tokenSvc, apitokens.ScopeCatalogRead))
+	mux.Handle("GET /api/v1/audit", guard(string(rbac.AuditoriaVer))(audit.Handler(pool)))
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
+	})
+	// The SPA catches every path no route above claims; unknown /api/ paths
+	// get a JSON 404 from it, never index.html.
+	mux.Handle("/", web.Handler())
+	// Per-IP limiter on the credential-guessing routes, the origin check for
+	// every state-changing route, and no-sniff/no-store on every API response.
+	limiter := httpx.NewRateLimiter(orDefault(cfg.LoginRatePerMin, 10), orDefault(cfg.LoginRateBurst, 10), maxLimitedIPs, cfg.TrustedProxies, nil)
+	limiter.OnReject = auditRateLimited(pool)
+	return httpx.APIHeaders(auth.CSRFGuard(cfg.BaseURL)(limiter.Limit(auth.RateLimited)(mux)))
+}
+
+// maxLimitedIPs bounds the limiter's memory (a few hundred bytes per IP).
+const maxLimitedIPs = 10_000
+
+func orDefault(v, def int) int {
+	if v <= 0 {
+		return def
+	}
+	return v
+}
+
+// auditRateLimited records the first rejection of each throttling episode of
+// an IP (the limiter reports no more), so a flood cannot fill the audit log.
+func auditRateLimited(pool *pgxpool.Pool) func(r *http.Request, ip string) {
+	return func(r *http.Request, ip string) {
+		ctx := audit.WithActor(context.WithoutCancel(r.Context()), audit.Actor{
+			IP: ip, UserAgent: truncateUA(r.UserAgent()), RequestID: httpx.RequestIDFrom(r.Context()),
+		})
+		err := db.InTx(ctx, pool, func(tx pgx.Tx) error {
+			return audit.Record(ctx, tx, audit.Entry{
+				Action: "auth.rate_limited", Entity: "ip", EntityID: ip, After: map[string]any{"path": r.URL.Path},
+			})
+		})
+		if err != nil {
+			slog.Error("audit rate limit failed", "err", err, "ip", ip)
+		}
+	}
+}
+
+func truncateUA(s string) string {
+	if len(s) <= 512 {
+		return s
+	}
+	return strings.ToValidUTF8(s[:512], "")
+}
+
+func runServe(args []string) int {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	cfg, err := config.Load(os.Getenv)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "config error:", err)
+		return 1
+	}
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	pool, err := db.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "database error:", err)
+		return 1
+	}
+	defer pool.Close()
+
+	srv := httpx.NewServer(cfg, logger, func(mux *http.ServeMux) {
+		mux.Handle("/", buildMux(cfg, pool))
+	})
+
+	errCh := make(chan error, 1)
+	go func() {
+		logger.Info("listening", "addr", cfg.ListenAddr, "env", cfg.Env, "version", version)
+		errCh <- srv.ListenAndServe()
+	}()
+
+	select {
+	case err := <-errCh:
+		if !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("server failed", "err", err)
+			return 1
+		}
+	case <-ctx.Done():
+		logger.Info("shutting down")
+		shutCtx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
+		defer cancel()
+		if err := srv.Shutdown(shutCtx); err != nil {
+			logger.Error("shutdown failed", "err", err)
+			return 1
+		}
+	}
+	return 0
+}

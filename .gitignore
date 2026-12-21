@@ -1,0 +1,12 @@
+/bin/
+/veta
+.env
+.superpowers/
+web/node_modules/
+internal/web/dist/*
+!internal/web/dist/.gitkeep
+*.test
+*.out
+/deploy/.previous-version
+/deploy/.backup-check-state
+/deploy/public/erp-ca.crt
