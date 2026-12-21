@@ -19,6 +19,7 @@ import (
 
 	"github.com/f3rn4ndo09/veta/internal/catalog"
 	"github.com/f3rn4ndo09/veta/internal/core/bodegas"
+	"github.com/f3rn4ndo09/veta/internal/helpdesk"
 	"github.com/f3rn4ndo09/veta/internal/core/sedes"
 	"github.com/f3rn4ndo09/veta/internal/core/terceros"
 	"github.com/f3rn4ndo09/veta/internal/inventory"
@@ -30,7 +31,9 @@ import (
 	"github.com/f3rn4ndo09/veta/internal/platform/db"
 	"github.com/f3rn4ndo09/veta/internal/platform/files"
 	"github.com/f3rn4ndo09/veta/internal/platform/httpx"
+	"github.com/f3rn4ndo09/veta/internal/platform/notify"
 	"github.com/f3rn4ndo09/veta/internal/platform/rbac"
+	"github.com/f3rn4ndo09/veta/internal/platform/settings"
 	"github.com/f3rn4ndo09/veta/internal/platform/users"
 	"github.com/f3rn4ndo09/veta/internal/storefront"
 	"github.com/f3rn4ndo09/veta/internal/web"
@@ -118,6 +121,26 @@ func buildMux(cfg config.Config, pool *pgxpool.Pool) http.Handler {
 	return httpx.APIHeaders(auth.CSRFGuard(cfg.BaseURL)(limiter.Limit(auth.RateLimited)(mux)))
 }
 
+// backgroundJobs are the periodic tasks of the worker.
+func backgroundJobs(pool *pgxpool.Pool) []job {
+	desk := helpdesk.NewService(pool, settings.NewService(pool))
+	notices := notify.NewService(pool)
+	return []job{
+		{name: "helpdesk.overdue", every: time.Minute, run: func(ctx context.Context) error {
+			_, err := desk.MarkOverdue(ctx)
+			return err
+		}},
+		{name: "helpdesk.autoclose", every: time.Hour, run: func(ctx context.Context) error {
+			_, err := desk.AutoClose(ctx, helpdesk.ReopenWindow)
+			return err
+		}},
+		{name: "notifications.purge", every: 24 * time.Hour, run: func(ctx context.Context) error {
+			_, err := notices.Purge(ctx, time.Now().Add(-90*24*time.Hour))
+			return err
+		}},
+	}
+}
+
 // maxLimitedIPs bounds the limiter's memory (a few hundred bytes per IP).
 const maxLimitedIPs = 10_000
 
@@ -178,6 +201,8 @@ func runServe(args []string) int {
 	srv := httpx.NewServer(cfg, logger, func(mux *http.ServeMux) {
 		mux.Handle("/", buildMux(cfg, pool))
 	})
+
+	go runWorker(ctx, pool, backgroundJobs(pool), time.Minute, logReport)
 
 	errCh := make(chan error, 1)
 	go func() {
